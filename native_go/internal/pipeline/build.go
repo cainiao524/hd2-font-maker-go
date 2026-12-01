@@ -43,6 +43,9 @@ type buildState struct {
 	changed      map[string]*inventory.Resource
 	family       []*inventory.Face // base first, then the prepared Options.Family faces
 	familyPixel  map[string]bool   // each family face's pixel-grid mode, by digest
+	langFace     map[string]*inventory.Face
+	slotStyled   map[string]*inventory.Face
+	slotRepl     map[string]replacement
 }
 
 func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options Options, progress func(string), generate atlasGenerator) (*Report, error) {
@@ -107,8 +110,8 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 		return nil, err
 	}
 	defer os.RemoveAll(work)
-	s := &buildState{ctx: ctx, inv: inv, ops: ops, options: options, progress: progress, work: work, styled: make(map[string]*inventory.Face), fallbacks: make(map[string][]*inventory.Face), replacements: make(map[string]replacement), changes: make(map[string][]archiveio.Resource), changed: make(map[string]*inventory.Resource)}
-	s.report = &Report{Tool: "HD2 Font Mod Generator", Version: "2.2.7-test4", EngineProfile: "python-1.3.7-parity-v1", CreatedAt: time.Now().UTC().Format(time.RFC3339), Name: options.Name, Selections: []SelectionReport{}, Resources: []ResourceReport{}, Atlases: []AtlasReport{}, RuntimeSlots: []RuntimeReport{}, StyleAdaptation: []StyleReport{}, FontReadback: []FontVerification{}, FullReplacement: true, NoesisFamilyStylePreserved: true, Files: make(map[string]FileReport), Performance: map[string]any{"package_cache_hit": false, "cache_hits": 0, "cache_misses": 0, "style_workers": options.Workers, "merge_workers": options.Workers, "format_workers": options.Workers, "atlas_workers": options.Workers}, LosslessCompression: map[string]any{"cff_profiles": []any{}, "zip_deflate_level": options.ZIPLevel, "texture_bytes_unchanged": true, "resource_offset_aliasing": false}, Note: "Font resources and packaging verified offline; in-game rendering has not been verified. Fallback glyphs do not add game translations."}
+	s := &buildState{ctx: ctx, inv: inv, ops: ops, options: options, progress: progress, work: work, styled: make(map[string]*inventory.Face), fallbacks: make(map[string][]*inventory.Face), replacements: make(map[string]replacement), changes: make(map[string][]archiveio.Resource), changed: make(map[string]*inventory.Resource), slotStyled: map[string]*inventory.Face{}, slotRepl: map[string]replacement{}}
+	s.report = &Report{Tool: "HD2 Font Mod Generator", Version: "2.2.7-test5", EngineProfile: "python-1.3.7-parity-v1", CreatedAt: time.Now().UTC().Format(time.RFC3339), Name: options.Name, Selections: []SelectionReport{}, Resources: []ResourceReport{}, Atlases: []AtlasReport{}, RuntimeSlots: []RuntimeReport{}, StyleAdaptation: []StyleReport{}, FontReadback: []FontVerification{}, FullReplacement: true, NoesisFamilyStylePreserved: true, Files: make(map[string]FileReport), Performance: map[string]any{"package_cache_hit": false, "cache_hits": 0, "cache_misses": 0, "style_workers": options.Workers, "merge_workers": options.Workers, "format_workers": options.Workers, "atlas_workers": options.Workers}, LosslessCompression: map[string]any{"cff_profiles": []any{}, "zip_deflate_level": options.ZIPLevel, "texture_bytes_unchanged": true, "resource_offset_aliasing": false}, Note: "Font resources and packaging verified offline; in-game rendering has not been verified. Fallback glyphs do not add game translations."}
 	s.report.Performance["glyph_pipeline"] = "python-1.3.7-parity-v1"
 	if options.FontPath == "" {
 		return s.completeSimplified(generate)
@@ -161,12 +164,28 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 		union.Chars = unionFaces(s.family...)
 		planned = &union
 	}
+	if err = s.inspectLanguageFonts(); err != nil {
+		return nil, err
+	}
+	if len(s.langFace) > 0 {
+		faces := []*inventory.Face{planned}
+		for _, face := range s.langFace {
+			faces = append(faces, face)
+		}
+		union := *planned
+		union.Chars = unionFaces(faces...)
+		planned = &union
+	}
 	s.selected, s.report.Coverage, err = inventory.LanguagePlan(inv, planned, options.FontPath, options.FaceIndex, options.Languages, options.IncludeSymbols || options.ReplaceEmoji)
 	if err != nil {
 		return nil, err
 	}
 	if _, ok := s.selected["ru"]; ok {
-		if missing := missingCyrillic(planned); len(missing) > 0 {
+		ruFace := planned
+		if face := s.langFace["ru"]; face != nil {
+			ruFace = face
+		}
+		if missing := missingCyrillic(ruFace); len(missing) > 0 {
 			return nil, fmt.Errorf("russian font is missing %d cyrillic characters, including %s", len(missing), formatMissing(missing))
 		}
 	}
@@ -220,6 +239,9 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 	s.report.Performance["style_seconds"] = time.Since(stage).Seconds()
 	stage = time.Now()
 	if err = s.fonts(); err != nil {
+		return nil, err
+	}
+	if err = s.applyLanguageSlots(); err != nil {
 		return nil, err
 	}
 	s.report.Performance["font_merge_seconds"] = time.Since(stage).Seconds()

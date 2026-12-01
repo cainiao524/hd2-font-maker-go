@@ -1,9 +1,13 @@
 package mygoapp
 
 import (
+	"path/filepath"
 	"slices"
+	"strconv"
 
 	"github.com/egoist/mygo/ui"
+	"hd2font/native/internal/inventory"
+	"hd2font/native/internal/pipeline"
 )
 
 type slotRow struct {
@@ -200,14 +204,14 @@ func (a *application) advancedPanels(c *ui.Context) {
 			}
 			shown = true
 			ui.Text(c, a.t("group."+lang)).FontSize(13).FontWeight(700)
+			a.languageFontRow(c, lang)
+			if !a.settings.MatchWeights {
+				muted(c, a.t("slot.sameface"), 12)
+			}
 			for _, row := range languageSlots(lang) {
-				use := a.usePtr(row.id)
-				note := a.t("slot.keep")
-				if *use {
-					note = a.t("slot.use")
-				}
-				a.switchRow(c, "use-"+row.id, use, row.title, note, false)
-				a.rememberUse(row.id, *use)
+				ui.Text(c, row.title).FontSize(13).FontWeight(600)
+				ui.Text(c, a.slotSourceLabel(row.id)).FontSize(12).TextColor(cSoft)
+				a.slotBindButtons(c, row.id)
 			}
 		}
 		if !shown {
@@ -256,6 +260,149 @@ func (a *application) advancedPanels(c *ui.Context) {
 	a.advancedSection(c, "empty", a.t("adv.empty"), a.onOff(a.settings.StripEmptyGlyphs), &a.openEmpty, func() {
 		a.switchRow(c, "strip-empty", &a.settings.StripEmptyGlyphs, a.t("empty.toggle"), a.t("empty.note"), false)
 	})
+}
+
+func (a *application) languageFontRow(c *ui.Context, lang string) {
+	path := ""
+	if a.settings.LangFonts != nil {
+		path = a.settings.LangFonts[lang].Path
+	}
+	label := a.t("lang.inherit")
+	if path != "" {
+		label = filepath.Base(path)
+	}
+	ui.Row(c.Key("lang-font-" + lang)).AlignItems(ui.Center).Gap(8).MinWidth(0).Children(func() {
+		ui.Text(c, a.t("lang.font")).FontSize(12).FontWeight(700).Shrink(0)
+		ui.Text(c, label).FontSize(12).TextColor(cText).SingleLine().Grow(1).MinWidth(0)
+		if ui.Button(c.Key("choose-lang-"+lang), a.t("lang.pick")).Height(30).Padding(0, 10).Disabled(a.busy).Clicked() {
+			a.chooseLanguageFont(lang)
+		}
+		if path != "" && ui.Button(c.Key("clear-lang-"+lang), a.t("lang.clear")).Height(30).Padding(0, 10).Disabled(a.busy).Clicked() {
+			delete(a.settings.LangFonts, lang)
+			a.changed(false)
+		}
+	})
+}
+
+func (a *application) slotIsKeep(id string) bool {
+	_, _, kept := pipeline.SlotChoice(a.settings.SlotBind, a.settings.SlotKeep, id, 0)
+	return kept
+}
+
+func (a *application) slotTier(id string) int {
+	tier, _, kept := pipeline.SlotChoice(a.settings.SlotBind, a.settings.SlotKeep, id, 0)
+	if kept {
+		return 0
+	}
+	return tier
+}
+
+func (a *application) langPath(lang string) string {
+	if a.settings.LangFonts == nil {
+		return ""
+	}
+	return a.settings.LangFonts[lang].Path
+}
+
+func (a *application) slotSourceLabel(id string) string {
+	lang := id
+	if dot := stringsLast(id); dot >= 0 {
+		lang = id[:dot]
+	}
+	own := a.langPath(lang) != ""
+	if a.slotIsKeep(id) {
+		return a.t("slot.keep")
+	}
+	if !a.settings.MatchWeights {
+		if own {
+			return a.t("slot.use_lang")
+		}
+		return a.t("slot.use")
+	}
+	tier := a.slotTier(id)
+	if own {
+		return a.t("slot.fromlang", "tier", a.tierName(tier))
+	}
+	anchor := inventory.SingleFontAnchor(a.settings.Font.SingleFontWeight)
+	switch {
+	case tier > anchor:
+		return a.t("slot.synthbold", "tier", strconv.Itoa(tier))
+	case tier < anchor:
+		return a.t("slot.synththin", "tier", strconv.Itoa(tier))
+	default:
+		return a.t("slot.authored", "tier", a.tierName(tier))
+	}
+}
+
+func (a *application) tierName(tier int) string {
+	switch tier {
+	case 700:
+		return a.t("slot.tier.700")
+	case 400:
+		return a.t("slot.tier.400")
+	default:
+		return a.t("slot.tier.500")
+	}
+}
+
+func (a *application) slotBindButtons(c *ui.Context, id string) {
+	type choice struct{ id, label string }
+	var choices []choice
+	if a.settings.MatchWeights {
+		choices = []choice{{"400", a.t("slot.tier.400")}, {"500", a.t("slot.tier.500")}, {"700", a.t("slot.tier.700")}, {"keep", a.t("slot.keep")}}
+	} else {
+		choices = []choice{{"", a.t("slot.use")}, {"keep", a.t("slot.keep")}}
+	}
+	current := a.settings.SlotBind[id]
+	if a.settings.SlotKeep[id] && current == "" {
+		current = "keep"
+	}
+	if current == "" && a.settings.MatchWeights {
+		current = strconv.Itoa(pipeline.DefaultSlotTier(id, 0))
+	}
+	ui.Row(c.Key("bind-" + id)).Gap(6).Wrap().Children(func() {
+		for _, item := range choices {
+			on := current == item.id
+			fill, line, ink := cChip, cFieldLine, cText
+			if on {
+				fill, line, ink = cYellow, cYellow, cGround
+			}
+			picked := item.id
+			if ui.Button(c.Key("bind-"+id+"-"+picked), item.label).MinHeight(32).Padding(4, 8).Background(fill).Border(1, line).TextColor(ink).Disabled(a.busy).Clicked() && !on {
+				a.setSlotBind(id, picked)
+			}
+		}
+	})
+}
+
+func (a *application) setSlotBind(id, bind string) {
+	if a.settings.SlotBind == nil {
+		a.settings.SlotBind = map[string]string{}
+	}
+	if a.settings.SlotKeep == nil {
+		a.settings.SlotKeep = map[string]bool{}
+	}
+	switch bind {
+	case "", "auto":
+		delete(a.settings.SlotBind, id)
+		delete(a.settings.SlotKeep, id)
+	case "keep":
+		a.settings.SlotBind[id] = "keep"
+		a.settings.SlotKeep[id] = true
+	default:
+		a.settings.SlotBind[id] = bind
+		delete(a.settings.SlotKeep, id)
+	}
+	a.changed(false)
+}
+
+func stringsLast(s string) int {
+	for i := len(s) - 1; i >= 0; i-- {
+		if s[i] == '.' {
+			return i
+		}
+	}
+	return -1
 }
 
 func (a *application) onOff(on bool) string {

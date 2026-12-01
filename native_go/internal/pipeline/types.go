@@ -59,6 +59,23 @@ type Options struct {
 	// StripEmptyGlyphs drops cmap entries whose glyph has no outline so the
 	// game can fall through to the next font. Default is on.
 	StripEmptyGlyphs bool
+	// LangFonts overrides the main font for one language. An empty path
+	// inherits the main font. The key is a language id such as sc or jp.
+	LangFonts map[string]LangFont
+	// SlotBind overrides a slot. Empty uses that slot's default weight tier.
+	// "keep" leaves the original font. "400", "500" and "700" pick a tier.
+	// "face:N" uses family member N of that language's font.
+	SlotBind map[string]string
+}
+
+// LangFont is one language's imported font. Family and weight fields match
+// the main font's and are used only when MatchWeights is on.
+type LangFont struct {
+	Path             string
+	FaceIndex        int
+	Family           []FontFace
+	WeightFaces      map[int]int
+	SingleFontWeight int
 }
 
 // SCTableReport describes one Simplified Chinese UI atlas after completion.
@@ -103,6 +120,16 @@ type SelectionReport struct {
 	CustomCharacters         int    `json:"custom_characters"`
 	EmbeddedCustomCharacters int    `json:"embedded_custom_characters"`
 	FallbackCharacters       int    `json:"fallback_characters"`
+}
+
+// SlotUse records which custom source a slot was bound to.
+type SlotUse struct {
+	ID       string `json:"id"`
+	Language string `json:"language"`
+	Tier     int    `json:"tier"`
+	Source   string `json:"source"`
+	Kept     bool   `json:"kept"`
+	Label    string `json:"label"`
 }
 
 type StyleReport struct {
@@ -202,6 +229,7 @@ type Report struct {
 	SCTables    []SCTableReport `json:"sc_tables,omitempty"`
 	EmptyGlyphs []string        `json:"empty_glyphs,omitempty"`
 	ModeSizes   []ModeSize      `json:"mode_sizes,omitempty"`
+	SlotUses    []SlotUse       `json:"slot_uses,omitempty"`
 }
 
 // ModeSize estimates one CJK atlas. Bytes is an RGBA8 mip chain at the

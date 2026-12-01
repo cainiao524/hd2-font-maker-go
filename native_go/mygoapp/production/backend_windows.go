@@ -224,6 +224,8 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 	opts.SCCoverage = req.SCCoverage
 	opts.AtlasModes = maps.Clone(req.AtlasModes)
 	opts.SlotKeep = maps.Clone(req.SlotKeep)
+	opts.SlotBind = maps.Clone(req.SlotBind)
+	opts.LangFonts = langFonts(req.LangFonts)
 	opts.ReplaceEmoji = req.ReplaceEmoji
 	opts.ReplaceSteelworks = req.ReplaceSteelworks
 	opts.ReplaceIlluminate = req.ReplaceIlluminate
@@ -265,6 +267,27 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 	}
 	progress(mygoapp.Progress{Stage: "done", Fraction: 1})
 	return mygoapp.BuildResult{OutputZIP: report.Output, Bytes: stat.Size(), ResourceGroups: groups}, nil
+}
+
+func langFonts(in map[string]mygoapp.FontSelection) map[string]pipeline.LangFont {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]pipeline.LangFont, len(in))
+	for lang, font := range in {
+		if strings.TrimSpace(font.Path) == "" {
+			continue
+		}
+		var family []pipeline.FontFace
+		for _, face := range font.Family {
+			family = append(family, pipeline.FontFace{Path: face.Path, FaceIndex: face.FaceIndex})
+		}
+		out[lang] = pipeline.LangFont{Path: font.Path, FaceIndex: font.FaceIndex, Family: family, WeightFaces: maps.Clone(font.WeightFaces), SingleFontWeight: font.SingleFontWeight}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func (b *Backend) build(ctx context.Context, inv *inventory.Inventory, opts pipeline.Options, progress func(string)) (*pipeline.Report, error) {

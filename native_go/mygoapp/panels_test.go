@@ -33,6 +33,12 @@ func TestAdvancedPanelsCollapsedAndOpen(t *testing.T) {
 	assertSummaryBesideHeader(t, tt.Texts(), "补字模式", "只替换", "表情字体")
 	reveal(t, tt, "字重槽位")
 	savePanelShot(t, tt, "gui-panels-collapsed.png")
+	a.settings.Languages = []string{"sc", "jp", "latin"}
+	a.settings.LangFonts = map[string]FontSelection{
+		"sc": {Path: "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"},
+		"jp": {Path: "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"},
+	}
+	tt.Frame()
 	for _, label := range []string{"字重槽位", "补字模式", "表情字体", "阵营字", "运行时空字形"} {
 		reveal(t, tt, label)
 		if err := tt.Click(label); err != nil {
@@ -40,8 +46,11 @@ func TestAdvancedPanelsCollapsedAndOpen(t *testing.T) {
 		}
 		tt.Advance(400 * time.Millisecond)
 	}
-	if !tt.HasText("XiangHe SC Bold") || !tt.HasText("Nimbus Bold") || !tt.HasText("用自定义字体") {
+	if !tt.HasText("XiangHe SC Bold") || !tt.HasText("Nimbus Bold") || !tt.HasText("用自定义粗体 700（人工加粗）") {
 		t.Fatalf("expanded slots missing: %v", tt.Texts())
+	}
+	if !tt.HasText("NotoSansCJK-Regular.ttc") || !tt.HasText("NotoSansCJK-Bold.ttc") || !tt.HasText("用 本语言字体 · 粗体 700") {
+		t.Fatalf("language fonts or bindings missing: %v", tt.Texts())
 	}
 	if tt.HasText("Supermolot") {
 		t.Fatal("Russian slots are visible even though Russian is not selected")

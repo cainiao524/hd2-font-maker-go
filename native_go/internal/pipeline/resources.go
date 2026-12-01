@@ -45,7 +45,7 @@ func (s *buildState) fontResources() error {
 			if !s.replaceSlot(r.Archive, r.Kind, f) {
 				continue
 			}
-			replacement, ok := s.replacements[f.Digest]
+			replacement, ok := s.replacementFor(r.Archive, f)
 			if !ok {
 				return fmt.Errorf("missing replacement for %s", f.Name)
 			}
@@ -72,7 +72,7 @@ func (s *buildState) fontResources() error {
 				if !s.replaceSlot(r.Archive, r.Kind, f) {
 					continue
 				}
-				replacement, ok := s.replacements[f.Digest]
+				replacement, ok := s.replacementFor(r.Archive, f)
 				if !ok {
 					return fmt.Errorf("missing runtime replacement for %s", f.Name)
 				}
@@ -97,7 +97,7 @@ func (s *buildState) fontResources() error {
 
 func (s *buildState) verifyFontPayload(r *inventory.Resource, payload []byte) error {
 	check := func(original *inventory.Face, data []byte) error {
-		replacement, ok := s.replacements[original.Digest]
+		replacement, ok := s.replacementFor(r.Archive, original)
 		if !ok {
 			return fmt.Errorf("readback missing replacement identity")
 		}
@@ -147,7 +147,8 @@ func (s *buildState) verifyFontPayload(r *inventory.Resource, payload []byte) er
 				}
 				continue
 			}
-			if part.Metrics != s.replacements[original.Digest].metrics {
+			got, _ := s.replacementFor(r.Archive, original)
+			if part.Metrics != got.metrics {
 				return fmt.Errorf("runtime slot %d metrics differ", i)
 			}
 			if err = check(original, part.Data); err != nil {

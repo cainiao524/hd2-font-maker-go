@@ -487,6 +487,25 @@ func (a *application) chooseGame() {
 	}
 }
 
+func (a *application) chooseLanguageFont(lang string) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.window, Title: a.t("lang.font"),
+		Filters: []mygo.FileFilter{{Name: a.t("file.fonts"), Extensions: []string{"ttf", "otf", "ttc", "otc"}}}})
+	if err != nil {
+		a.setError("error.font_read", err)
+		return
+	}
+	if len(paths) == 0 {
+		return
+	}
+	if a.settings.LangFonts == nil {
+		a.settings.LangFonts = map[string]FontSelection{}
+	}
+	current := a.settings.LangFonts[lang]
+	current.Path = paths[0]
+	a.settings.LangFonts[lang] = current
+	a.changed(false)
+}
+
 func (a *application) chooseFont() {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.window, Title: a.t("dialog.import"), DefaultPath: a.fontDraft,
 		Multiple: true,

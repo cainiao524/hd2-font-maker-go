@@ -386,7 +386,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 	useJobs := make([]int, len(s.atlasUses))
 	extraKeys := make([][]uint32, len(s.atlasUses))
 	for i, use := range s.atlasUses {
-		custom := s.styled[use.Template.Digest]
+		custom := s.styledFor(use.Archive, use.Template)
 		if custom == nil {
 			return fmt.Errorf("missing styled atlas template %q", use.Template.Name)
 		}
@@ -500,7 +500,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 	for i, use := range s.atlasUses {
 		out := outputs[useJobs[i]]
 		result := out.result
-		applyUserSpaceToNBSP(result.Glyphs, s.styled[use.Template.Digest])
+		applyUserSpaceToNBSP(result.Glyphs, s.styledFor(use.Archive, use.Template))
 		w, h := result.Image.Bounds().Dx(), result.Image.Bounds().Dy()
 		glyphs, err := atlas.ReplaceMatchingGlyphTable(use.Baked.Payload, w, h, result.Glyphs, result.Kerning, extraKeys[i]...)
 		if err != nil {
@@ -516,7 +516,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		if err = s.put(use.Texture, main, stream, gpu); err != nil {
 			return err
 		}
-		s.report.Atlases = append(s.report.Atlases, AtlasReport{result.Report, use.Archive, use.Group, w, h, len(result.Glyphs), fmt.Sprintf("%016x", use.Baked.Entry.NameID), fmt.Sprintf("%016x", use.Texture.Entry.NameID), use.Template.Name, int(use.Template.Weight), s.styled[use.Template.Digest].Digest})
+		s.report.Atlases = append(s.report.Atlases, AtlasReport{result.Report, use.Archive, use.Group, w, h, len(result.Glyphs), fmt.Sprintf("%016x", use.Baked.Entry.NameID), fmt.Sprintf("%016x", use.Texture.Entry.NameID), use.Template.Name, int(use.Template.Weight), s.styledFor(use.Archive, use.Template).Digest})
 		if s.options.CompleteSC && use.Archive == scArchive {
 			s.report.SCTables = append(s.report.SCTables, SCTableReport{
 				ID: fmt.Sprintf("%016x", use.Baked.Entry.NameID), Mode: "custom",

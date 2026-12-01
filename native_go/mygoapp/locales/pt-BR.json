@@ -171,5 +171,18 @@
   "mode.short.replace": "Replace",
   "mode.short.append": "Append",
   "mode.short.complete": "Complete",
-  "slot.use": "Use custom font"
+  "slot.use": "Use custom font",
+  "lang.font": "Language font",
+  "lang.inherit": "Inherit main font",
+  "lang.pick": "Choose",
+  "lang.clear": "Clear",
+  "slot.use_lang": "Use this language's font",
+  "slot.fromlang": "Use language font · {tier}",
+  "slot.synthbold": "Use custom bold {tier} (synthetic)",
+  "slot.synththin": "Use custom regular {tier} (thinned)",
+  "slot.authored": "Use custom font · {tier}",
+  "slot.tier.400": "Regular 400",
+  "slot.tier.500": "Medium 500",
+  "slot.tier.700": "Bold 700",
+  "slot.sameface": "Weight matching is off, so every slot uses the same imported face."
 }

@@ -171,5 +171,18 @@
   "mode.short.replace": "只替换",
   "mode.short.append": "追加",
   "mode.short.complete": "补全",
-  "slot.use": "用自定义字体"
+  "slot.use": "用自定义字体",
+  "lang.font": "本语言字体",
+  "lang.inherit": "继承主字体",
+  "lang.pick": "选择",
+  "lang.clear": "清除",
+  "slot.use_lang": "用 本语言字体",
+  "slot.fromlang": "用 本语言字体 · {tier}",
+  "slot.synthbold": "用自定义粗体 {tier}（人工加粗）",
+  "slot.synththin": "用自定义常规 {tier}（人工变细）",
+  "slot.authored": "用自定义字体 · {tier}",
+  "slot.tier.400": "常规 400",
+  "slot.tier.500": "中等 500",
+  "slot.tier.700": "粗体 700",
+  "slot.sameface": "字重匹配关闭时，每个槽位都用同一份导入的字。"
 }

@@ -92,12 +92,16 @@ type BuildRequest struct {
 	// AtlasModes is replace, append, or complete for sc, tc, jp, and ko.
 	AtlasModes map[string]string `json:"atlas_modes,omitempty"`
 	// SlotKeep marks language.role slots that stay on the original font.
-	SlotKeep          map[string]bool `json:"slot_keep,omitempty"`
-	ReplaceEmoji      bool            `json:"replace_emoji,omitempty"`
-	ReplaceSteelworks bool            `json:"replace_steelworks,omitempty"`
-	ReplaceIlluminate bool            `json:"replace_illuminate,omitempty"`
-	ReplaceCyborg     bool            `json:"replace_cyborg,omitempty"`
-	StripEmptyGlyphs  bool            `json:"strip_empty_glyphs,omitempty"`
+	SlotKeep map[string]bool `json:"slot_keep,omitempty"`
+	// LangFonts is an optional font for one language. An empty path inherits
+	// the main font. SlotBind rebinds a slot to 400, 500, 700, face:N, or keep.
+	LangFonts         map[string]FontSelection `json:"lang_fonts,omitempty"`
+	SlotBind          map[string]string        `json:"slot_bind,omitempty"`
+	ReplaceEmoji      bool                     `json:"replace_emoji,omitempty"`
+	ReplaceSteelworks bool                     `json:"replace_steelworks,omitempty"`
+	ReplaceIlluminate bool                     `json:"replace_illuminate,omitempty"`
+	ReplaceCyborg     bool                     `json:"replace_cyborg,omitempty"`
+	StripEmptyGlyphs  bool                     `json:"strip_empty_glyphs,omitempty"`
 }
 
 type PreviewRequest struct {

@@ -41,6 +41,19 @@ func run(ctx context.Context, args []string, output, progress io.Writer) error {
 	var atlasMode string
 	flags.StringVar(&languages, "languages", "sc", "comma-separated UI languages: sc,tc,latin,ru,jp,ko")
 	flags.StringVar(&atlasMode, "atlas-mode", "replace", "CJK atlas mode: replace, append, or complete")
+	flags.Func("lang-font", "language font, e.g. sc=/path/font.ttf (repeatable)", func(value string) error {
+		lang, path, ok := strings.Cut(value, "=")
+		lang = strings.TrimSpace(lang)
+		path = strings.TrimSpace(path)
+		if !ok || lang == "" || path == "" {
+			return fmt.Errorf("--lang-font must look like sc=/path/font.ttf")
+		}
+		if options.LangFonts == nil {
+			options.LangFonts = map[string]pipeline.LangFont{}
+		}
+		options.LangFonts[lang] = pipeline.LangFont{Path: path}
+		return nil
+	})
 	flags.BoolVar(&options.MatchWeights, "weights", true, "match original game font weights")
 	flags.IntVar(&options.SingleFontWeight, "single-font-weight", 500, "assign a lone static font to 400, 500 (default), or 700")
 	flags.BoolVar(&options.ProcessOutlines, "outlines", false, "process font outlines")

@@ -1,0 +1,21 @@
+HD2 Font Maker 2.2.7-test5 验证记录
+验证日期：2026-12-01
+
+本版内容
+- 每种已选语言可以单独导入字体。留空则继承主字体。
+- 字重槽位默认绑到 400、500 或 700。韩文按原字体 OS/2 usWeightClass 就近归类。
+- 槽位可以改绑到另一档，或保持原版。关掉字重匹配后，只剩自定义和原版。
+- 命令行 --lang-font sc=/path/font.ttf。旧设置仍只使用主字体。
+- 界面截图用本机的 Noto Sans CJK 绘制中文，无头测试生成：gui-panels-collapsed.png、gui-panels-expanded.png。展开图里简体和日文用了两份不同的字体，槽位显示绑定的字重。
+
+测试与构建
+- 不在真实 Windows 上。Go 1.27.4，CGO_ENABLED=0，交叉编译 Windows amd64，Wine 9.0 执行。范围与 test.ps1 相同。
+- go test -json：通过 742，跳过 19，失败 0。
+- native_go：通过 656，跳过 16。
+- mygoapp 三个包：通过 86，跳过 3。
+- 两个模块的 go vet 没有输出。
+
+未验证
+- 没有装进游戏，也没有在真实 Windows 桌面操作。
+- 韩文槽位的粗细归类未在游戏内核对。
+- v2.2.6 仍是最新版。更早的测试预发布没有改动。

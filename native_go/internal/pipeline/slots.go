@@ -103,7 +103,7 @@ func (s *buildState) replaceSlot(archive, kind string, face *inventory.Face) boo
 	if face == nil || protectedBaked(archive, kind) {
 		return false
 	}
-	if s.options.SlotKeep[s.slotID(archive, face)] {
+	if s.slotKept(s.slotID(archive, face)) {
 		return false
 	}
 	switch {
@@ -186,7 +186,11 @@ func (s *buildState) cjkExtraKeys(group string, have []uint32) []uint32 {
 		present[uint32(cp)] = true
 		extra = append(extra, uint32(cp))
 	}
-	for cp := range s.base.Chars {
+	chars := s.base.Chars
+	if face := s.langFace[group]; face != nil {
+		chars = face.Chars
+	}
+	for cp := range chars {
 		if s.canDraw(cp, group, mode) {
 			add(cp)
 		}
@@ -202,8 +206,13 @@ func (s *buildState) cjkExtraKeys(group string, have []uint32) []uint32 {
 }
 
 func (s *buildState) canDraw(cp rune, group, mode string) bool {
-	faces := []*inventory.Face{s.base}
-	faces = append(faces, s.family...)
+	var faces []*inventory.Face
+	if face := s.langFace[group]; face != nil {
+		faces = []*inventory.Face{face}
+	} else {
+		faces = []*inventory.Face{s.base}
+		faces = append(faces, s.family...)
+	}
 	if s.inv != nil {
 		faces = append(faces, s.inv.Groups[group]...)
 		if mode == "complete" {
