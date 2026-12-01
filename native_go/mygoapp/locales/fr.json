@@ -141,5 +141,8 @@
   "stage.done": "ZIP de police généré",
   "stage.working": "Traitement en cours",
   "progress.count": "{stage} {done}/{total}",
-  "progress.elapsed": "{time} | {stage}"
+  "progress.elapsed": "{time} | {stage}",
+  "complete.sc": "Compléter l'UI simplifiée",
+  "complete.sc_note": "Sans police perso, les caractères manquants sont ajoutés sous l'atlas d'origine. Avec une police perso, l'atlas est redessiné et les manques reviennent à la police du jeu.",
+  "complete.gb2312": "GB2312 seul"
 }

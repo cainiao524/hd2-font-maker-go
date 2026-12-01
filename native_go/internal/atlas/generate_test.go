@@ -232,6 +232,41 @@ func kerningPresent(v any) bool {
 	return false
 }
 
+func TestFixedWidthGrowsHeightOnly(t *testing.T) {
+	helper := os.Getenv("HD2_MSDF_ATLAS_GEN")
+	if helper == "" {
+		if runtime.GOOS != "windows" {
+			t.Skip("bundled generator is Windows-only; set HD2_MSDF_ATLAS_GEN to a native build")
+		}
+		helper = filepath.Join("..", "..", "..", "vendor", "msdf-atlas-gen", "msdf-atlas-gen.exe")
+	}
+	helper, err := filepath.Abs(helper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chars := []rune{'?'}
+	for cp := rune('A'); cp <= 'Z'; cp++ {
+		chars = append(chars, cp)
+	}
+	root := t.TempDir()
+	font := filepath.Join(root, "wide.ttf")
+	if err := os.WriteFile(font, syntheticTTF(chars, 700), 0600); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{Executable: helper, WorkDir: filepath.Join(root, "work"), Threads: 1, Keys: chars, Width: 64, Height: 32}
+	got, err := Generate(context.Background(), []Source{{FontPath: font, Charset: chars, Name: "wide"}}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Image.Bounds().Dx() != 64 {
+		t.Fatalf("width = %d, want the original 64", got.Image.Bounds().Dx())
+	}
+	if got.Image.Bounds().Dy() <= 32 {
+		t.Fatalf("height = %d, want growth past the original 32", got.Image.Bounds().Dy())
+	}
+	assertGlyphSpacing(t, got)
+}
+
 func TestTallerHeightsPreserveArea(t *testing.T) {
 	got := tallerHeights(4096, 2048, MaxAtlasWidth)
 	if len(got) == 0 || got[0] != 4096 {

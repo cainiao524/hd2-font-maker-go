@@ -141,5 +141,8 @@
   "stage.done": "ZIP do tipo de letra gerado",
   "stage.working": "A processar",
   "progress.count": "{stage} {done}/{total}",
-  "progress.elapsed": "{time} | {stage}"
+  "progress.elapsed": "{time} | {stage}",
+  "complete.sc": "Completar a IU simplificada",
+  "complete.sc_note": "Sem um tipo de letra próprio, os caracteres em falta são acrescentados sob o atlas original. Com um tipo de letra próprio, o atlas é redesenhado e as falhas usam o tipo do jogo.",
+  "complete.gb2312": "Só GB2312"
 }

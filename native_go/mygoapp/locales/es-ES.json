@@ -141,5 +141,8 @@
   "stage.done": "ZIP de fuente generado",
   "stage.working": "Procesando",
   "progress.count": "{stage} {done}/{total}",
-  "progress.elapsed": "{time} | {stage}"
+  "progress.elapsed": "{time} | {stage}",
+  "complete.sc": "Completar la IU simplificada",
+  "complete.sc_note": "Sin fuente propia, los caracteres que faltan se añaden bajo el atlas original. Con fuente propia, el atlas se redibuja y los huecos usan la fuente del juego.",
+  "complete.gb2312": "Solo GB2312"
 }

@@ -85,6 +85,10 @@ type BuildRequest struct {
 	// ModName is the package name mod managers show; it also derives the
 	// package GUID, so differently named packages can be kept side by side.
 	ModName string `json:"mod_name"`
+	// CompleteSC fills the Simplified Chinese UI atlases. SCCoverage "gb2312"
+	// uses only GB2312; empty uses 通用规范汉字表 plus GB2312.
+	CompleteSC bool   `json:"complete_sc,omitempty"`
+	SCCoverage string `json:"sc_coverage,omitempty"`
 }
 
 type PreviewRequest struct {

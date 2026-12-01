@@ -141,5 +141,8 @@
   "stage.done": "字体 ZIP 已生成",
   "stage.working": "正在处理",
   "progress.count": "{stage} {done}/{total}",
-  "progress.elapsed": "{time} | {stage}"
+  "progress.elapsed": "{time} | {stage}",
+  "complete.sc": "补全简体 UI 字库",
+  "complete.sc_note": "没有自定义字体时，只在原图集下面追加缺字，原字形保持不变。有自定义字体时，简体界面图集改由该字体绘制，缺字回退到游戏黑体。",
+  "complete.gb2312": "仅 GB2312"
 }

@@ -141,5 +141,8 @@
   "stage.done": "ZIP шрифта создан",
   "stage.working": "Обработка",
   "progress.count": "{stage} {done}/{total}",
-  "progress.elapsed": "{time} | {stage}"
+  "progress.elapsed": "{time} | {stage}",
+  "complete.sc": "Дополнить упрощённый интерфейс",
+  "complete.sc_note": "Без своего шрифта недостающие знаки дописываются под исходный атлас. Со своим шрифтом атлас рисуется заново, а пропуски берутся из шрифта игры.",
+  "complete.gb2312": "Только GB2312"
 }

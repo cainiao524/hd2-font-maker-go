@@ -462,10 +462,10 @@ func (a *application) missing() []string {
 	if strings.TrimSpace(a.settings.GameFolder) == "" {
 		out = append(out, a.t("game.path"))
 	}
-	if !a.fontReady() {
+	if !a.fontReady() && !a.settings.CompleteSC {
 		out = append(out, a.t("section.font"))
 	}
-	if len(a.settings.Languages) == 0 {
+	if len(a.settings.Languages) == 0 && !a.settings.CompleteSC {
 		out = append(out, a.t("section.languages"))
 	}
 	if !strings.EqualFold(filepath.Ext(a.settings.OutputZIP), ".zip") {
@@ -735,6 +735,14 @@ func (a *application) groupStep(c *ui.Context) {
 			}
 		})
 		rule(c)
+		a.switchRow(c, "complete-sc", &a.settings.CompleteSC, a.t("complete.sc"), a.t("complete.sc_note"), false)
+		gb2312 := a.settings.SCCoverage == "gb2312"
+		a.switchRow(c, "complete-gb2312", &gb2312, a.t("complete.gb2312"), "", false)
+		if gb2312 {
+			a.settings.SCCoverage = "gb2312"
+		} else {
+			a.settings.SCCoverage = ""
+		}
 		a.switchRow(c, "symbols", &a.settings.IncludeSymbols, a.t("symbols.toggle"), "", false)
 		var groups []string
 		for _, lang := range gameLanguages {

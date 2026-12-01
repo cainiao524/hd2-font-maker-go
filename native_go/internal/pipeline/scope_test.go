@@ -1,16 +1,119 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
+	"image"
 	"math"
 	"os"
+	"slices"
 	"testing"
 
 	"hd2font/native/internal/atlas"
 	"hd2font/native/internal/inventory"
 	"hd2font/native/internal/sfntio"
 )
+
+func TestSCAppendKeepsLatinAndOriginalPixels(t *testing.T) {
+	inv, options := pipelineFixture(t)
+	options.FontPath = ""
+	options.CompleteSC = true
+	options.Languages = nil
+	level := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	for i := range level.Pix {
+		level.Pix[i] = byte(10 + i)
+	}
+	mips, err := atlas.TexturePixels(level)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range inv.Resources {
+		if r.Archive == "09caa46bc556e38f" && r.Kind == "texture" {
+			r.GPU = mips
+			r.Entry.GPUSize = uint32(len(mips))
+			r.MissingParts = nil
+		}
+	}
+	report, err := build(context.Background(), inv, &fakeOps{}, options, nil, (&fakeAtlas{}).generate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.SCTables) == 0 || report.SCTables[0].Mode != "append" || report.SCTables[0].AddedGlyphs == 0 {
+		t.Fatalf("append report = %+v", report.SCTables)
+	}
+	files := zipContents(t, report.Output)
+	for _, archive := range []string{"0de4b81e19a79aa8", "41c8eff8188e4862"} {
+		if _, ok := files["Fonts/"+archive+".patch_0"]; ok {
+			t.Errorf("append-only emitted Latin/Cyrillic archive %s", archive)
+		}
+	}
+	_, payload, _, gpu := savedResource(t, files, "09caa46bc556e38f", 6)
+	if len(gpu) < len(level.Pix) || !bytes.Equal(gpu[:len(level.Pix)], level.Pix) {
+		t.Fatal("original SC pixels were not kept")
+	}
+	w, h, ok := atlas.TextureSize(payload)
+	if !ok || w != 2 || h <= 2 {
+		t.Fatalf("texture size = %dx%d", w, h)
+	}
+	_, table, _, _ := savedResource(t, files, "09caa46bc556e38f", 5)
+	keys, err := atlas.GlyphKeys(table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys[0] != 0 || keys[1] != '?' || !slices.Contains(keys, 0x4e09) {
+		t.Fatalf("keys = %v", keys)
+	}
+}
+
+func TestSCCustomFontRepaintsAtlas(t *testing.T) {
+	inv, options := pipelineFixture(t)
+	options.Languages = []string{"sc"}
+	options.CompleteSC = true
+	options.SCCoverage = "gb2312"
+	gen := &fakeAtlas{}
+	report, err := build(context.Background(), inv, &fakeOps{}, options, nil, gen.generate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var customDrew bool
+	for _, sources := range gen.calls {
+		if len(sources) == 0 || !sources[0].Custom {
+			continue
+		}
+		if slices.Contains(sources[0].Charset, 0x4e2d) {
+			customDrew = true
+		}
+	}
+	if !customDrew {
+		t.Fatal("SC atlas did not draw U+4E2D from the custom font")
+	}
+	var fell bool
+	for _, row := range report.SCTables {
+		if row.Mode != "custom" {
+			t.Fatalf("mode = %s", row.Mode)
+		}
+		for _, cp := range row.Fallbacks {
+			if cp == "U+4E09" {
+				fell = true
+			}
+		}
+	}
+	if !fell {
+		t.Fatalf("Ying Hei fallback was not listed: %+v", report.SCTables)
+	}
+	files := zipContents(t, report.Output)
+	for _, archive := range []string{"0de4b81e19a79aa8", "41c8eff8188e4862"} {
+		if _, ok := files["Fonts/"+archive+".patch_0"]; ok {
+			t.Errorf("SC custom build emitted %s", archive)
+		}
+	}
+	_, _, _, gpu := savedResource(t, files, "09caa46bc556e38f", 6)
+	vanilla := []byte{9, 31, 240, 0}
+	if len(gpu) < 4 || !bytes.Equal(gpu[:4], vanilla) {
+		t.Fatalf("SC pixels = %v, want the custom generator output", gpu[:min(8, len(gpu))])
+	}
+}
 
 func TestAtlasExtraKeysRequireLatinSelection(t *testing.T) {
 	chinese := []uint32{0x4e2d, 0x570b}

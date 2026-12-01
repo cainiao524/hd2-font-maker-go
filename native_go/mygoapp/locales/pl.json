@@ -141,5 +141,8 @@
   "stage.done": "Wygenerowano ZIP czcionki",
   "stage.working": "Przetwarzanie",
   "progress.count": "{stage} {done}/{total}",
-  "progress.elapsed": "{time} | {stage}"
+  "progress.elapsed": "{time} | {stage}",
+  "complete.sc": "Uzupełnij uproszczony interfejs",
+  "complete.sc_note": "Bez własnej czcionki brakujące znaki są dopisywane pod oryginalnym atlasem. Z własną czcionką atlas jest rysowany od nowa, a braki bierze czcionka gry.",
+  "complete.gb2312": "Tylko GB2312"
 }

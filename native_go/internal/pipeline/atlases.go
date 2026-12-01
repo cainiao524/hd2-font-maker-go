@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"hd2font/native/internal/atlas"
+	"hd2font/native/internal/coverage"
 	"hd2font/native/internal/inventory"
 )
 
@@ -24,11 +26,18 @@ type atlasJob struct {
 	originals []*inventory.Face
 	keys      []uint32
 	sources   []effectiveSource
+	width     int
+	height    int
+	bold      bool
+	original  *image.NRGBA
 }
 
 type atlasOutput struct {
-	result *atlas.Result
-	pixels []byte
+	result     *atlas.Result
+	pixels     []byte
+	boldOffset float64
+	origInk    float64
+	sourceInk  float64
 }
 
 type atlasSourceKey struct {
@@ -349,6 +358,18 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			return err
 		}
 	}
+	if s.options.CompleteSC {
+		extra := make([]uint32, 0, 9000)
+		for _, cp := range coverage.Set(s.options.SCCoverage) {
+			extra = append(extra, uint32(cp))
+		}
+		for archive, keys := range keysByArchive {
+			if archive != scArchive {
+				continue
+			}
+			keysByArchive[archive] = mergeKeyList(keys, extra)
+		}
+	}
 
 	jobIDs := make(map[string]int)
 	var jobs []atlasJob
@@ -378,12 +399,16 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 				sources[i].custom = true
 			}
 		}
-		id := atlasJobID(custom, keys, sources)
+		width, height, lock := lockedAtlasSize(use.Archive, use.Texture.Payload)
+		if !lock {
+			width, height = 0, 0
+		}
+		id := atlasJobID(custom, keys, sources) + fmt.Sprintf("|%d|%d", width, height)
 		j, ok := jobIDs[id]
 		if !ok {
 			j = len(jobs)
 			jobIDs[id] = j
-			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, sources: sources})
+			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, sources: sources, width: width, height: height, bold: use.Baked.Entry.NameID == scBoldTable, original: levelZero(use.Texture)})
 		}
 		useJobs[i] = j
 		extraKeys[i] = atlasExtraKeys(use.Group, chinese, latinSelected)
@@ -425,9 +450,14 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 					keys = append(keys, rune(cp))
 				}
 			}
-			result, err := generate(ctx, fontSources[index], atlas.Options{Executable: executable, WorkDir: s.work, Keys: keys, Threads: threads, RawPixels: true})
+			result, err := generate(ctx, fontSources[index], atlas.Options{Executable: executable, WorkDir: s.work, Keys: keys, Threads: threads, RawPixels: true, Width: job.width, Height: job.height})
 			if err != nil {
 				return atlasOutput{}, err
+			}
+			var offset, origInk, sourceInk float64
+			if job.bold && s.options.CompleteSC {
+				origInk, sourceInk, offset = boldMatch(job.original, result.Image)
+				atlas.ShiftDistance(result.Image, offset, atlas.PixelRange)
 			}
 			pixels, err := atlas.TexturePixels(result.Image)
 			if err != nil {
@@ -435,7 +465,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			}
 			result.PNG = nil
 			result.Metadata = nil
-			return atlasOutput{result, pixels}, nil
+			return atlasOutput{result, pixels, offset, origInk, sourceInk}, nil
 		})
 	}
 	outputs, err := runJobs(s.ctx, generators, s.options.Workers, s.stage("Generating MTSDF atlases"))
@@ -447,7 +477,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		result := out.result
 		applyUserSpaceToNBSP(result.Glyphs, s.styled[use.Template.Digest])
 		w, h := result.Image.Bounds().Dx(), result.Image.Bounds().Dy()
-		glyphs, err := atlas.ReplaceGlyphTableWithKerning(use.Baked.Payload, w, h, result.Glyphs, result.Kerning, extraKeys[i]...)
+		glyphs, err := atlas.ReplaceMatchingGlyphTable(use.Baked.Payload, w, h, result.Glyphs, result.Kerning, extraKeys[i]...)
 		if err != nil {
 			return err
 		}
@@ -462,6 +492,14 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			return err
 		}
 		s.report.Atlases = append(s.report.Atlases, AtlasReport{result.Report, use.Archive, use.Group, w, h, len(result.Glyphs), fmt.Sprintf("%016x", use.Baked.Entry.NameID), fmt.Sprintf("%016x", use.Texture.Entry.NameID), use.Template.Name, int(use.Template.Weight), s.styled[use.Template.Digest].Digest})
+		if s.options.CompleteSC && use.Archive == scArchive {
+			s.report.SCTables = append(s.report.SCTables, SCTableReport{
+				ID: fmt.Sprintf("%016x", use.Baked.Entry.NameID), Mode: "custom",
+				OriginalGlyphs: originalGlyphCount(use.Baked.Payload), AddedGlyphs: len(result.Glyphs),
+				Width: w, Height: h, SourceInk: out.sourceInk, OriginalInk: out.origInk, BoldOffsetPixels: out.boldOffset,
+				Fallbacks: yingHeiFallbacks(jobs[useJobs[i]].sources),
+			})
+		}
 	}
 	return nil
 }

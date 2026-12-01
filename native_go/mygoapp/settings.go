@@ -68,7 +68,7 @@ func SaveSettings(path string, s Settings) error {
 // ValidateRequest rejects accidental output into the game installation before
 // dispatch. The backend remains responsible for canonical path validation.
 func ValidateRequest(r BuildRequest) string {
-	if strings.TrimSpace(r.Font.Path) == "" {
+	if strings.TrimSpace(r.Font.Path) == "" && !r.CompleteSC {
 		return "error.no_font"
 	}
 	if r.Font.FaceIndex < 0 {
@@ -77,7 +77,7 @@ func ValidateRequest(r BuildRequest) string {
 	if strings.TrimSpace(r.GameFolder) == "" {
 		return "error.game"
 	}
-	if len(r.Languages) == 0 {
+	if len(r.Languages) == 0 && !r.CompleteSC {
 		return "error.no_language"
 	}
 	for _, lang := range r.Languages {

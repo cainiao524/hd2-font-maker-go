@@ -141,5 +141,8 @@
   "stage.done": "フォント ZIP を生成しました",
   "stage.working": "処理中",
   "progress.count": "{stage} {done}/{total}",
-  "progress.elapsed": "{time} | {stage}"
+  "progress.elapsed": "{time} | {stage}",
+  "complete.sc": "簡体字 UI の字を補う",
+  "complete.sc_note": "カスタムフォントがないときは、元の図集の下に欠けた字だけを足し、元の字形はそのままです。カスタムフォントがあるときは、簡体字 UI の図集をそのフォントで描き、足りない字はゲームの黒体に戻します。",
+  "complete.gb2312": "GB2312 のみ"
 }

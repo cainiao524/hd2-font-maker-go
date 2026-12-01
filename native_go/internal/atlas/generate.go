@@ -47,11 +47,14 @@ type Options struct {
 	RawPixels bool
 	// Threads zero uses max(1, min(16, NumCPU()-2)).
 	Threads int
-	// MaxWidth caps the atlas width. Zero uses MaxAtlasWidth (2048). A smaller
-	// value is for tests. Larger values are clamped to MaxAtlasWidth. When the
-	// natural sheet is wider, it is regenerated at this width and a taller
-	// power-of-two height.
+	// MaxWidth caps an automatic sheet. Zero uses MaxAtlasWidth. Ignored when
+	// Width is set, because the sheet then uses the original game width.
 	MaxWidth int
+	// Width and Height lock the sheet to the original texture. Width never
+	// grows. Height starts at Height and increases, including to a
+	// non-power-of-two, until the glyphs fit. The game loads those tall sheets.
+	Width    int
+	Height   int
 	Progress func(string)
 }
 
@@ -202,10 +205,6 @@ func Generate(ctx context.Context, sources []Source, opts Options) (*Result, err
 		"-pxpadding", strconv.Itoa(GlyphPadding), "-outerpxpadding", strconv.Itoa(OuterPadding),
 		"-yorigin", "top", "-pxalign", "on",
 		"-imageout", imageName, "-json", metaName, "-threads", strconv.Itoa(threads))
-	maxWidth := opts.MaxWidth
-	if maxWidth <= 0 || maxWidth > MaxAtlasWidth {
-		maxWidth = MaxAtlasWidth
-	}
 	if opts.Progress != nil {
 		opts.Progress(fmt.Sprintf("Generating atlas: %d glyphs / %d threads", len(expected), threads))
 	}
@@ -231,6 +230,13 @@ func Generate(ctx context.Context, sources []Source, opts Options) (*Result, err
 		result.Report = report
 		return result, nil
 	}
+	if opts.Width > 0 {
+		return growHeight(run, opts.Width, opts.Height)
+	}
+	maxWidth := opts.MaxWidth
+	if maxWidth <= 0 || maxWidth > MaxAtlasWidth {
+		maxWidth = MaxAtlasWidth
+	}
 	result, err := run(0, 0)
 	if err != nil {
 		return nil, err
@@ -255,6 +261,40 @@ func Generate(ctx context.Context, sources []Source, opts Options) (*Result, err
 	}
 	if last == nil {
 		last = fmt.Errorf("no taller power-of-two height fits a %d px width", maxWidth)
+	}
+	return nil, last
+}
+
+// growHeight keeps the original width and lengthens the sheet until the glyphs
+// fit. The added height is not forced to a power of two.
+func growHeight(run func(width, height int) (*Result, error), width, height int) (*Result, error) {
+	if width < 1 || width > 16384 {
+		return nil, fmt.Errorf("atlas width %d is not usable", width)
+	}
+	if height < 1 {
+		height = width
+	}
+	var last error
+	for attempt := 0; attempt < 40 && height <= 16384; attempt++ {
+		result, err := run(width, height)
+		if err == nil {
+			if got := result.Image.Bounds().Dx(); got != width {
+				return nil, fmt.Errorf("atlas width %d does not match the original %d", got, width)
+			}
+			return result, nil
+		}
+		last = err
+		if !packFailed(err) {
+			return nil, err
+		}
+		step := height / 2
+		if step < 32 {
+			step = 32
+		}
+		height += step
+	}
+	if last == nil {
+		last = fmt.Errorf("glyphs do not fit in width %d", width)
 	}
 	return nil, last
 }

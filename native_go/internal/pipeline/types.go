@@ -39,6 +39,27 @@ type Options struct {
 	// SingleFontWeight assigns a lone static source to 400, 500, or 700.
 	// Zero defaults to 500. Multiple family faces and variable axes ignore it.
 	SingleFontWeight int
+	// CompleteSC fills the Simplified Chinese UI atlases out to a standard
+	// repertoire. SCCoverage "gb2312" limits that to GB2312; anything else uses
+	// 通用规范汉字表 plus GB2312. With no custom font the original glyphs stay
+	// byte-identical and only missing characters are appended from the game's
+	// Ying Hei. With a custom font the whole SC sheet is redrawn from it.
+	CompleteSC bool
+	SCCoverage string
+}
+
+// SCTableReport describes one Simplified Chinese UI atlas after completion.
+type SCTableReport struct {
+	ID               string   `json:"id"`
+	Mode             string   `json:"mode"`
+	OriginalGlyphs   int      `json:"original_glyphs"`
+	AddedGlyphs      int      `json:"added_glyphs"`
+	Width            int      `json:"width"`
+	Height           int      `json:"height"`
+	SourceInk        float64  `json:"source_ink,omitempty"`
+	OriginalInk      float64  `json:"original_ink,omitempty"`
+	BoldOffsetPixels float64  `json:"bold_offset_pixels,omitempty"`
+	Fallbacks        []string `json:"fallbacks,omitempty"`
 }
 
 // FontFace names one face of a font file or collection.
@@ -164,7 +185,8 @@ type Report struct {
 	ZIPSHA256                  string                `json:"zip_sha256,omitempty"`
 	ZIPBytes                   int64                 `json:"zip_bytes,omitempty"`
 	// FamilyFaces names the source and its family faces when Family was used.
-	FamilyFaces []string `json:"family_faces,omitempty"`
+	FamilyFaces []string        `json:"family_faces,omitempty"`
+	SCTables    []SCTableReport `json:"sc_tables,omitempty"`
 }
 
 // The only product implementation is nativeOps. This private boundary lets

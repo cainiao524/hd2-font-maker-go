@@ -141,5 +141,8 @@
   "stage.done": "ZIP del font generato",
   "stage.working": "Elaborazione in corso",
   "progress.count": "{stage} {done}/{total}",
-  "progress.elapsed": "{time} | {stage}"
+  "progress.elapsed": "{time} | {stage}",
+  "complete.sc": "Completa l'interfaccia semplificata",
+  "complete.sc_note": "Senza un font proprio, i caratteri mancanti vengono aggiunti sotto l'atlante originale. Con un font proprio, l'atlante viene ridisegnato e i vuoti usano il font di gioco.",
+  "complete.gb2312": "Solo GB2312"
 }

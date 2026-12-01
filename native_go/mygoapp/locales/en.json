@@ -141,5 +141,8 @@
   "stage.done": "Font ZIP generated",
   "stage.working": "Processing",
   "progress.count": "{stage} {done}/{total}",
-  "progress.elapsed": "{time} | {stage}"
+  "progress.elapsed": "{time} | {stage}",
+  "complete.sc": "Complete Simplified UI",
+  "complete.sc_note": "Without a custom font, missing characters are appended under the original atlas and the original glyphs stay unchanged. With a custom font, the Simplified UI atlas is drawn from that font and gaps fall back to the game's Heiti.",
+  "complete.gb2312": "GB2312 only"
 }

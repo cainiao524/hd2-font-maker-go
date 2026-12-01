@@ -141,5 +141,8 @@
   "stage.done": "Schrift-ZIP erstellt",
   "stage.working": "Verarbeitung läuft",
   "progress.count": "{stage} {done}/{total}",
-  "progress.elapsed": "{time} | {stage}"
+  "progress.elapsed": "{time} | {stage}",
+  "complete.sc": "Vereinfachtes UI vervollständigen",
+  "complete.sc_note": "Ohne eigene Schrift werden fehlende Zeichen unter dem Originalatlas angehängt. Mit eigener Schrift wird der Atlas neu gezeichnet; Lücken kommen aus der Spielschrift.",
+  "complete.gb2312": "Nur GB2312"
 }

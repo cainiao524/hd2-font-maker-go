@@ -94,6 +94,24 @@ func ReplaceGlyphTable(original []byte, width, height int, glyphs map[rune]Glyph
 	return ReplaceGlyphTableWithKerning(original, width, height, glyphs, nil, extraKeys...)
 }
 
+// ReplaceMatchingGlyphTable rewrites glyph records but keeps the original
+// header: em size, line height, baseline, pixel range and the default '?'
+// glyph. It updates 1/width and 1/height to the new sheet.
+func ReplaceMatchingGlyphTable(original []byte, width, height int, glyphs map[rune]Glyph, kerns []Kerning, extraKeys ...uint32) ([]byte, error) {
+	out, err := ReplaceGlyphTableWithKerning(original, width, height, glyphs, kerns, extraKeys...)
+	if err != nil {
+		return nil, err
+	}
+	recipW, recipH := readFloat(out, 20), readFloat(out, 24)
+	if len(original) < GlyphHeaderSize || len(out) < GlyphHeaderSize {
+		return nil, fmt.Errorf("glyph table header is incomplete")
+	}
+	copy(out[:68], original[:68])
+	putFloat(out, 20, recipW)
+	putFloat(out, 24, recipH)
+	return out, nil
+}
+
 // ReplaceGlyphTableWithKerning is ReplaceGlyphTable plus kerning pairs.
 // Each baked pair is 12 bytes: uint32 left Unicode, uint32 right Unicode, and
 // float32 pixel adjustment. That is the stride GlyphKeys already requires

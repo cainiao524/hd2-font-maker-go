@@ -158,18 +158,24 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 	if err := outsideGame(req.GameFolder, b.userData, req.OutputZIP); err != nil {
 		return mygoapp.BuildResult{}, err
 	}
-	data, err := readSource(ctx, req.Font.Path)
-	if err != nil {
-		return mygoapp.BuildResult{}, err
-	}
-	if err := verifyStoredSource(b.userData, req.Font.Path, data); err != nil {
-		return mygoapp.BuildResult{}, err
+	var data []byte
+	if strings.TrimSpace(req.Font.Path) != "" {
+		data, err = readSource(ctx, req.Font.Path)
+		if err != nil {
+			return mygoapp.BuildResult{}, err
+		}
+		if err = verifyStoredSource(b.userData, req.Font.Path, data); err != nil {
+			return mygoapp.BuildResult{}, err
+		}
 	}
 	// Publish an immutable, byte-identical source path. Only Preview subsets;
 	// the pipeline always reads this complete source, including every glyph.
-	stored, err := storeFont(ctx, b.userData, req.Font.Path, data)
-	if err != nil {
-		return mygoapp.BuildResult{}, err
+	stored := ""
+	if len(data) > 0 {
+		stored, err = storeFont(ctx, b.userData, req.Font.Path, data)
+		if err != nil {
+			return mygoapp.BuildResult{}, err
+		}
 	}
 	// Only weight-matched static sources use family files. Variable sources
 	// use their own axes, even if saved settings still contain siblings.
@@ -214,6 +220,8 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 	opts.MatchWeights = req.MatchWeights
 	opts.ProcessOutlines = req.ProcessOutlines
 	opts.IncludeSymbols = req.IncludeSymbols
+	opts.CompleteSC = req.CompleteSC
+	opts.SCCoverage = req.SCCoverage
 	opts.OutputZIP = req.OutputZIP
 	opts.BinDir = b.binDir
 	opts.WorkDir = filepath.Join(b.userData, "Work")
