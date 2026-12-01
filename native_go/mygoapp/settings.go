@@ -35,7 +35,30 @@ func LoadSettings(path string) (Settings, error) {
 		return DefaultSettings(), err
 	}
 	s.Locale = ResolveLocale(s.Locale)
+	migrateAtlasMode(&s)
 	return s, nil
+}
+
+// migrateAtlasMode keeps a test2 "complete simplified" setting, and writes it
+// into the visible per-language mode. An explicit atlas mode wins. SlotKeep
+// stays "true means keep the original font", which is what older files store.
+func migrateAtlasMode(s *Settings) {
+	if s.AtlasModes == nil {
+		s.AtlasModes = map[string]string{}
+	}
+	switch s.AtlasModes["sc"] {
+	case "":
+		if s.CompleteSC {
+			s.AtlasModes["sc"] = "complete"
+		}
+	case "complete":
+		s.CompleteSC = true
+	default:
+		s.CompleteSC = false
+	}
+	if len(s.AtlasModes) == 0 {
+		s.AtlasModes = nil
+	}
 }
 
 func SaveSettings(path string, s Settings) error {
@@ -82,7 +105,7 @@ func ValidateRequest(r BuildRequest) string {
 	}
 	for _, lang := range r.Languages {
 		switch lang {
-		case "sc", "tc", "latin", "jp", "ko":
+		case "sc", "tc", "latin", "ru", "jp", "ko":
 		default:
 			return "error.no_language"
 		}

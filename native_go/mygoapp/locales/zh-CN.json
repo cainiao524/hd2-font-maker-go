@@ -167,5 +167,9 @@
   "empty.toggle": "去掉没有轮廓的码位",
   "empty.note": "让游戏继续找下一套字体，而不是画出空白。",
   "adv.on": "开启",
-  "adv.off": "关闭"
+  "adv.off": "关闭",
+  "mode.short.replace": "只替换",
+  "mode.short.append": "追加",
+  "mode.short.complete": "补全",
+  "slot.use": "用自定义字体"
 }

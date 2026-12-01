@@ -1,7 +1,9 @@
-HD2 Font Maker 2.2.7-test3 native source
+HD2 Font Maker 2.2.7-test4 native source
 =========================================
 
-Version 2.2.7-test3 is a pre-release. It keeps the normal zip layout.
+Version 2.2.7-test4 is a pre-release. The completion-mode control is a
+visible three-way button, each advanced summary sits on its own header,
+and a slot switch that is on uses the custom font. Version 2.2.7-test3 is a pre-release. It keeps the normal zip layout.
 Russian is a separate language with two slots. CJK atlases have replace,
 append, and complete modes. It does not extract DLLs at runtime and it is
 not a single executable. Version 2.2.7-test2 is a pre-release. Each atlas keeps its original width

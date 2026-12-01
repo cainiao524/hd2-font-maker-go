@@ -71,6 +71,7 @@ type application struct {
 	// Advanced panels start collapsed.
 	openSlots, openModes, openEmoji, openFaction, openEmpty bool
 	slotFlags                                               map[string]*bool
+	modeChoice                                              map[string]*int
 	// done keeps the completion panel until settings change; generating marks
 	// a build, as distinct from imports and scans that also set busy.
 	done        bool
