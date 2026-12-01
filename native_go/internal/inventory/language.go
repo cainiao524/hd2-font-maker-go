@@ -17,7 +17,8 @@ type GroupInfo struct {
 // GroupDefinitions returns the Python GROUPS order and user-facing metadata.
 func GroupDefinitions() []GroupInfo {
 	return []GroupInfo{
-		{"latin", "英语 / English（西文共用）", "英语、法语、德语、西班牙语、意大利语、葡萄牙语、波兰语、俄语等共用", "Helldivers 2 — Freedom! Liberté! Свобода!"},
+		{"latin", "英语 / English（西文共用）", "英语、法语、德语、西班牙语、意大利语、葡萄牙语、波兰语共用。俄文单独选择。", "Helldivers 2 — Freedom! Liberté!"},
+		{"ru", "俄语 / Russian", "俄文标题 Nimbus Bold 与正文 Supermolot。只有这两档。", "Ад на сверхземле"},
 		{"sc", "简体中文", "简体中文界面与备用字库", "为了超级地球！绝地潜兵，准备出击。"},
 		{"tc", "繁體中文", "繁體中文介面與備用字庫", "為了超級地球！絕地戰兵，準備出擊。"},
 		{"jp", "日本語", "日本語界面与备用字库", "スーパーアースのために！ヘルダイバー"},
@@ -45,6 +46,7 @@ func LanguageDefinitions() []LanguageInfo {
 		{"sc", "简体中文", []string{"sc"}},
 		{"tc", "繁體中文", []string{"latin", "tc"}},
 		{"latin", "英语 / 西文共用", []string{"latin"}},
+		{"ru", "俄语", []string{"ru"}},
 		{"jp", "日本語", []string{"latin", "jp"}},
 		{"ko", "한국어", []string{"latin", "ko"}},
 	}
@@ -152,11 +154,11 @@ func LanguagePlan(inv *Inventory, face *Face, path string, index int, languages 
 		}
 		required[group] = true
 	}
+	// Emoji is optional and separate. Faction fonts stay off unless a
+	// dedicated toggle adds them after this plan.
 	if includeSymbols {
-		for _, g := range []string{"emoji", "special"} {
-			if len(inv.Groups[g]) > 0 {
-				required[g] = true
-			}
+		if len(inv.Groups["emoji"]) > 0 {
+			required["emoji"] = true
 		}
 	}
 	resolved, err := filepath.Abs(path)

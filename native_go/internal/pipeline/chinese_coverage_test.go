@@ -124,7 +124,7 @@ func TestV13BuildUsesExactScopeAndFallbackSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Version != "2.2.7-test2" || report.EngineProfile != "python-1.3.7-parity-v1" {
+	if report.Version != "2.2.7-test3" || report.EngineProfile != "python-1.3.7-parity-v1" {
 		t.Fatalf("wrong product profile: %s / %s", report.Version, report.EngineProfile)
 	}
 	coverage := coverageByGroup(report)
@@ -205,7 +205,7 @@ func TestV13FallbackSetsGroupOnlyByStyledDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := zipContents(t, options.OutputZIP)
-	_, payload, _, _ := savedResource(t, files, "0de4b81e19a79aa8", 4)
+	_, payload, _, _ := savedResource(t, files, "41c8eff8188e4862", 4)
 	face, err := inventory.InspectFace(payload[16:])
 	if err != nil {
 		t.Fatal(err)
@@ -233,7 +233,7 @@ func TestV13AtlasKeysAndSourcesFollowReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Version != "2.2.7-test2" || report.EngineProfile != "python-1.3.7-parity-v1" {
+	if report.Version != "2.2.7-test3" || report.EngineProfile != "python-1.3.7-parity-v1" {
 		t.Fatalf("wrong 1.3 product profile: %s / %s", report.Version, report.EngineProfile)
 	}
 	chinese, err := chineseUIKit(inv)
@@ -245,7 +245,6 @@ func TestV13AtlasKeysAndSourcesFollowReference(t *testing.T) {
 		group string
 		extra bool
 	}{
-		"0de4b81e19a79aa8": {"latin", true},
 		"41c8eff8188e4862": {"latin", true},
 		"09caa46bc556e38f": {"sc", true},
 		"c0b7644cc5c4aaa8": {"tc", true},

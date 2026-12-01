@@ -46,6 +46,19 @@ type Options struct {
 	// Ying Hei. With a custom font the whole SC sheet is redrawn from it.
 	CompleteSC bool
 	SCCoverage string
+	// AtlasModes is replace, append, or complete per CJK language.
+	// Empty means replace, unless CompleteSC is set, which means complete for sc.
+	AtlasModes map[string]string
+	// SlotKeep forces a slot back to the original font. The id is
+	// language.role, such as sc.bold or ru.header.
+	SlotKeep          map[string]bool
+	ReplaceEmoji      bool
+	ReplaceSteelworks bool
+	ReplaceIlluminate bool
+	ReplaceCyborg     bool
+	// StripEmptyGlyphs drops cmap entries whose glyph has no outline so the
+	// game can fall through to the next font. Default is on.
+	StripEmptyGlyphs bool
 }
 
 // SCTableReport describes one Simplified Chinese UI atlas after completion.
@@ -76,7 +89,7 @@ const MaxWorkers = 8
 func DefaultWorkers() int { return max(1, min(MaxWorkers, runtime.NumCPU()/4)) }
 
 func DefaultOptions() Options {
-	return Options{Languages: []string{"sc"}, MatchWeights: true, ProcessOutlines: false, Workers: DefaultWorkers(), ZIPLevel: 1, Name: "HD2 Custom Fonts"}
+	return Options{Languages: []string{"sc"}, MatchWeights: true, ProcessOutlines: false, Workers: DefaultWorkers(), ZIPLevel: 1, Name: "HD2 Custom Fonts", StripEmptyGlyphs: true}
 }
 
 type SelectionReport struct {
@@ -187,6 +200,19 @@ type Report struct {
 	// FamilyFaces names the source and its family faces when Family was used.
 	FamilyFaces []string        `json:"family_faces,omitempty"`
 	SCTables    []SCTableReport `json:"sc_tables,omitempty"`
+	EmptyGlyphs []string        `json:"empty_glyphs,omitempty"`
+	ModeSizes   []ModeSize      `json:"mode_sizes,omitempty"`
+}
+
+// ModeSize estimates one CJK atlas. Bytes is an RGBA8 mip chain at the
+// original width, using about 1525 px² per glyph.
+type ModeSize struct {
+	Language string `json:"language"`
+	Mode     string `json:"mode"`
+	Glyphs   int    `json:"glyphs"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	Bytes    int    `json:"bytes"`
 }
 
 // The only product implementation is nativeOps. This private boundary lets

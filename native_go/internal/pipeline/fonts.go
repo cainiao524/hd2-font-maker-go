@@ -331,6 +331,16 @@ func (s *buildState) fonts() error {
 		if err = hasCoverage(face, converted.required, "font registration"); err != nil {
 			return err
 		}
+		if s.options.StripEmptyGlyphs {
+			stripped, removed, err := stripEmptyGlyphs(data)
+			if err != nil {
+				return err
+			}
+			if len(removed) > 0 {
+				data = stripped
+				s.noteEmpty(original.Name, removed)
+			}
+		}
 		if face.Name != original.Name || face.Weight != original.Weight || face.Format != original.Format || face.UPM != original.UPM {
 			return fmt.Errorf("registration changed original identity/profile %q", original.Name)
 		}

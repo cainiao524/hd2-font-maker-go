@@ -3,15 +3,16 @@ package mygoapp
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
 func TestV13PortSurface(t *testing.T) {
-	if Version != "2.2.7-test2" {
+	if Version != "2.2.7-test3" {
 		t.Fatalf("version = %q", Version)
 	}
-	if !slices.Equal(gameLanguages, []string{"sc", "tc", "latin", "jp", "ko"}) {
+	if !slices.Equal(gameLanguages, []string{"sc", "tc", "latin", "ru", "jp", "ko"}) {
 		t.Fatalf("game font groups = %v", gameLanguages)
 	}
 	if len(Locales) != 14 || len(catalogs) != 14 {
@@ -31,7 +32,7 @@ func TestV13PortSurface(t *testing.T) {
 	}
 
 	a := readyApp(t, &recordingBackend{requests: make(chan BuildRequest, 1)})
-	tt := ui.NewTester(a.view, 1140, 1000)
+	tt := ui.NewTester(a.view, 1140, 2200)
 	if err := tt.Click(a.t("preset.none")); err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +42,12 @@ func TestV13PortSurface(t *testing.T) {
 	if !slices.Equal(a.settings.Languages, []string{"latin"}) {
 		t.Fatalf("Latin preset selected %v", a.settings.Languages)
 	}
+	reveal(t, tt, a.t("adv.emoji"))
+	if err := tt.Click(a.t("adv.emoji")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(400 * time.Millisecond)
+	reveal(t, tt, a.t("symbols.toggle"))
 	if err := tt.Click(a.t("symbols.toggle")); err != nil {
 		t.Fatal(err)
 	}

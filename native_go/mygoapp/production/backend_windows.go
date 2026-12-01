@@ -222,6 +222,13 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 	opts.IncludeSymbols = req.IncludeSymbols
 	opts.CompleteSC = req.CompleteSC
 	opts.SCCoverage = req.SCCoverage
+	opts.AtlasModes = maps.Clone(req.AtlasModes)
+	opts.SlotKeep = maps.Clone(req.SlotKeep)
+	opts.ReplaceEmoji = req.ReplaceEmoji
+	opts.ReplaceSteelworks = req.ReplaceSteelworks
+	opts.ReplaceIlluminate = req.ReplaceIlluminate
+	opts.ReplaceCyborg = req.ReplaceCyborg
+	opts.StripEmptyGlyphs = req.StripEmptyGlyphs
 	opts.OutputZIP = req.OutputZIP
 	opts.BinDir = b.binDir
 	opts.WorkDir = filepath.Join(b.userData, "Work")

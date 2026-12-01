@@ -15,6 +15,8 @@ import (
 const (
 	scArchive      = "09caa46bc556e38f"
 	scBoldTable    = 0xe01b1c60bb279a7c
+	tcBoldTable    = 0x3da89f2c15b53d65
+	jpBoldTable    = 0xb18e66ab16af6cd4
 	scRegularTable = 0xfbb35bee675f2295
 )
 
@@ -87,6 +89,15 @@ func boldMatch(original, rendered *image.NRGBA) (origInk, sourceInk, offset floa
 	}
 	sourceInk = atlas.InkFraction(rendered, []atlas.Bounds{{Right: float64(rendered.Bounds().Dx()), Bottom: float64(h)}})
 	return origInk, sourceInk, atlas.BoldOffset(origInk, sourceInk)
+}
+
+func boldTable(id uint64) bool {
+	switch id {
+	case scBoldTable, tcBoldTable, jpBoldTable:
+		return true
+	default:
+		return false
+	}
 }
 
 func yingHeiFace(inv *inventory.Inventory) *inventory.Face {

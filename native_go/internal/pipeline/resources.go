@@ -42,7 +42,7 @@ func (s *buildState) fontResources() error {
 				return fmt.Errorf("invalid wrapped font %s", resourceKey(r))
 			}
 			f := r.Faces[0]
-			if _, ok := s.selected[f.Group]; !ok {
+			if !s.replaceSlot(r.Archive, r.Kind, f) {
 				continue
 			}
 			replacement, ok := s.replacements[f.Digest]
@@ -69,7 +69,7 @@ func (s *buildState) fontResources() error {
 			}
 			row := RuntimeReport{Archive: r.Archive, ID: fmt.Sprintf("%016x", r.Entry.NameID), OriginalSlots: len(parts), OutputSlots: len(parts), ReplacedSlots: []int{}}
 			for i, f := range r.Faces {
-				if _, ok := s.selected[f.Group]; !ok {
+				if !s.replaceSlot(r.Archive, r.Kind, f) {
 					continue
 				}
 				replacement, ok := s.replacements[f.Digest]
@@ -141,7 +141,7 @@ func (s *buildState) verifyFontPayload(r *inventory.Resource, payload []byte) er
 		}
 		for i, part := range parts {
 			original := r.Faces[i]
-			if _, ok := s.selected[original.Group]; !ok {
+			if !s.replaceSlot(r.Archive, r.Kind, original) {
 				if part.Metrics != old[i].Metrics || !bytes.Equal(part.Data, old[i].Data) {
 					return fmt.Errorf("out-of-scope runtime slot %d changed", i)
 				}

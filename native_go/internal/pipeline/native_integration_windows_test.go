@@ -46,7 +46,7 @@ func TestNativeSyntheticBuild(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !report.FullReplacement || !report.OfflineReadbackVerified || len(report.Atlases) != 3 || report.ZIPSHA256 == "" {
+			if !report.FullReplacement || !report.OfflineReadbackVerified || len(report.Atlases) != 2 || report.ZIPSHA256 == "" {
 				t.Fatal("native build report is incomplete")
 			}
 		})
@@ -115,8 +115,8 @@ func TestNativeFamilyAtlasUsesSiblingGlyphs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !report.OfflineReadbackVerified || len(report.Atlases) != 4 {
-				t.Fatalf("family output did not verify all four atlases: verified=%v atlases=%d", report.OfflineReadbackVerified, len(report.Atlases))
+			if !report.OfflineReadbackVerified || len(report.Atlases) != 3 {
+				t.Fatalf("family output did not verify the Latin and Chinese atlases: verified=%v atlases=%d", report.OfflineReadbackVerified, len(report.Atlases))
 			}
 			files := zipContents(t, opts.OutputZIP)
 			for _, archive := range []string{"09caa46bc556e38f", "c0b7644cc5c4aaa8"} {

@@ -18,7 +18,7 @@ type Settings struct {
 
 func DefaultSettings() Settings {
 	return Settings{Version: 1, Locale: systemLocale(), BuildRequest: BuildRequest{
-		Languages: []string{"sc"}, MatchWeights: true, ProcessOutlines: true,
+		Languages: []string{"sc"}, MatchWeights: true, ProcessOutlines: true, StripEmptyGlyphs: true,
 	}}
 }
 

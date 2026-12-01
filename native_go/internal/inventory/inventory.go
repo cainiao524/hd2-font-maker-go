@@ -166,7 +166,33 @@ func (inv *Inventory) OrderedFaces() []*Face {
 
 func (inv *Inventory) rebuildGroups() {
 	inv.Groups = make(map[string][]*Face)
+	seen := make(map[string]map[string]bool)
+	add := func(group string, face *Face) {
+		if face == nil {
+			return
+		}
+		if seen[group] == nil {
+			seen[group] = make(map[string]bool)
+		}
+		if seen[group][face.Digest] {
+			return
+		}
+		seen[group][face.Digest] = true
+		inv.Groups[group] = append(inv.Groups[group], face)
+	}
 	for _, face := range inv.OrderedFaces() {
-		inv.Groups[face.Group] = append(inv.Groups[face.Group], face)
+		add(face.Group, face)
+	}
+	// A face keeps the group its name implies, and also joins the atlas
+	// archive it was found in. Russian Nimbus is the same bytes as the
+	// English header, but it lives in the Russian archive.
+	for _, resource := range inv.Resources {
+		group, ok := AtlasGroup(resource.Archive)
+		if !ok {
+			continue
+		}
+		for _, face := range resource.Faces {
+			add(group, face)
+		}
 	}
 }

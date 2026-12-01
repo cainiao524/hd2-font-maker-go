@@ -11,7 +11,7 @@ import (
 	"hd2font/native/internal/inventory"
 )
 
-var gameLanguages = []string{"sc", "tc", "latin", "jp", "ko"}
+var gameLanguages = []string{"sc", "tc", "latin", "ru", "jp", "ko"}
 
 var fontExtensions = []string{".ttf", ".otf", ".ttc", ".otc"}
 
@@ -735,15 +735,6 @@ func (a *application) groupStep(c *ui.Context) {
 			}
 		})
 		rule(c)
-		a.switchRow(c, "complete-sc", &a.settings.CompleteSC, a.t("complete.sc"), a.t("complete.sc_note"), false)
-		gb2312 := a.settings.SCCoverage == "gb2312"
-		a.switchRow(c, "complete-gb2312", &gb2312, a.t("complete.gb2312"), "", false)
-		if gb2312 {
-			a.settings.SCCoverage = "gb2312"
-		} else {
-			a.settings.SCCoverage = ""
-		}
-		a.switchRow(c, "symbols", &a.settings.IncludeSymbols, a.t("symbols.toggle"), "", false)
 		var groups []string
 		for _, lang := range gameLanguages {
 			if slices.Contains(a.settings.Languages, lang) {
@@ -756,6 +747,7 @@ func (a *application) groupStep(c *ui.Context) {
 			ui.Text(c, a.t("error.no_language")).FontSize(12).TextColor(cWarn)
 		}
 		muted(c, a.t("scope.mainGroups"), 11)
+		a.advancedPanels(c)
 	})
 }
 

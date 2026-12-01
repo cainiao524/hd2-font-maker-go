@@ -38,11 +38,19 @@ func run(ctx context.Context, args []string, output, progress io.Writer) error {
 	flags.StringVar(&options.OutputZIP, "output", "", "output ZIP path")
 	flags.IntVar(&options.FaceIndex, "face", 0, "collection face index")
 	flags.StringVar(&axisValues, "axes", "", "variation coordinates, e.g. wght=400,opsz=16")
-	flags.StringVar(&languages, "languages", "sc", "comma-separated UI languages: sc,tc,latin,jp,ko")
+	var atlasMode string
+	flags.StringVar(&languages, "languages", "sc", "comma-separated UI languages: sc,tc,latin,ru,jp,ko")
+	flags.StringVar(&atlasMode, "atlas-mode", "replace", "CJK atlas mode: replace, append, or complete")
 	flags.BoolVar(&options.MatchWeights, "weights", true, "match original game font weights")
 	flags.IntVar(&options.SingleFontWeight, "single-font-weight", 500, "assign a lone static font to 400, 500 (default), or 700")
 	flags.BoolVar(&options.ProcessOutlines, "outlines", false, "process font outlines")
-	flags.BoolVar(&options.IncludeSymbols, "symbols", false, "include covered symbol font groups")
+	flags.BoolVar(&options.IncludeSymbols, "symbols", false, "replace the Noto Emoji slot")
+	flags.BoolVar(&options.ReplaceEmoji, "emoji", false, "replace only the Noto Emoji slot")
+	flags.BoolVar(&options.ReplaceSteelworks, "steelworks", false, "replace Steelworks")
+	flags.BoolVar(&options.ReplaceIlluminate, "illuminate", false, "replace IlluminateScript1")
+	flags.BoolVar(&options.ReplaceCyborg, "cyborg", false, "replace cyborgstyle")
+	strip := true
+	flags.BoolVar(&strip, "strip-empty", true, "drop empty-glyph codepoints from runtime fonts")
 	flags.StringVar(&options.BinDir, "bin", filepath.Dir(executable), "directory containing native font libraries")
 	flags.StringVar(&options.WorkDir, "work", "", "temporary workspace parent directory")
 	flags.StringVar(&options.Name, "name", options.Name, "mod-manager package name")
@@ -72,6 +80,16 @@ func run(ctx context.Context, args []string, output, progress io.Writer) error {
 	options.Languages, err = inventory.NormalizeLanguages(options.Languages)
 	if err != nil {
 		return err
+	}
+	switch atlasMode {
+	case "replace", "append", "complete":
+	default:
+		return fmt.Errorf("--atlas-mode must be replace, append, or complete")
+	}
+	options.AtlasModes = map[string]string{"sc": atlasMode, "tc": atlasMode, "jp": atlasMode, "ko": atlasMode}
+	options.StripEmptyGlyphs = strip
+	if options.IncludeSymbols {
+		options.ReplaceEmoji = true
 	}
 	options.Axes = make(map[string]float32)
 	if axisValues != "" {

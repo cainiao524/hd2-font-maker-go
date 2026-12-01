@@ -254,7 +254,7 @@ func TestBuildWritesNBSPAsUserSpace(t *testing.T) {
 		t.Fatal("Latin atlas did not request U+2014")
 	}
 	files := zipContents(t, options.OutputZIP)
-	_, payload, _, _ := savedResource(t, files, "0de4b81e19a79aa8", 5)
+	_, payload, _, _ := savedResource(t, files, "41c8eff8188e4862", 5)
 	keys, err := atlas.GlyphKeys(payload)
 	if err != nil {
 		t.Fatal(err)

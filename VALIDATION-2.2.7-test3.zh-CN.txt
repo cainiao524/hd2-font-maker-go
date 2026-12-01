@@ -1,0 +1,25 @@
+HD2 Font Maker 2.2.7-test3 验证记录
+验证日期：2026-12-01
+
+本版内容
+- 俄文独立成语言，只有标题 Nimbus Bold 和正文 Supermolot 两档。只选俄文不改 41c8eff8188e4862。只选西文不改 0de4b81e19a79aa8。
+- 简体、繁体、日文、韩文各有只替换、追加、补全三种模式。西文和俄文不补字，宽度仍是原图。
+- 补全字表：简体 8947（通用规范汉字表 8105 ∪ GB2312）。繁体 18490（Go 的 Big5，含厂商扩展）。日文 7326（JIS X 0208 的 EUC-JP 双字节区）。韩文 8226（KS X 1001）。后三份不是游戏官方字表。没有轮廓的码位不会写成问号。
+- 表情开关只替换 Noto Emoji。Steelworks、IlluminateScript1、cyborgstyle 默认不替换。
+- 运行时字体默认去掉没有轮廓的 cmap 项。没有 glyf 的 CFF 不动。
+- 界面高级项默认折叠。测试用无头界面画出折叠和展开两张图：gui-panels-collapsed.png、gui-panels-expanded.png。没有真实 Windows 桌面。
+- 发行包仍是普通 zip。没有释放 DLL，也没有做成单文件。
+
+测试与构建
+- 不在真实 Windows 上。Go 1.27.4，CGO_ENABLED=0，交叉编译 Windows amd64，Wine 9.0 执行。范围与 test.ps1 相同。
+- go test -json：通过 734，跳过 19，失败 0。
+- native_go：通过 650，跳过 16。
+- mygoapp 三个包：通过 84，跳过 3。
+- 两个模块的 go vet 没有输出。
+- 纹理大小表是估算：宽 2048，每字 1525 平方像素，RGBA8 再乘 4/3。不是从游戏包量的。
+
+未验证
+- 没有把本程序生成的包装进游戏。玩家确认的是第三方 CJK Font Fix 0.1.5（2048×9920 与 2048×9744，RGBA8，非 2 的幂高度）能加载。
+- 彩色表情、字距字段顺序、本程序写出的高图集，都没有在游戏里看过。
+- 只改 0de4 时，游戏内俄文标题仍可能显示 41c8 里的英语 Nimbus。这是按「不要改英语 Nimbus」留下的。
+- 单文件静态链接没有做。见 RELEASE_NOTES.md。

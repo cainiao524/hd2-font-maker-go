@@ -68,6 +68,9 @@ type application struct {
 	gamePreviewSerial uint64
 	gamePreviewCancel context.CancelFunc
 	manualWeights     bool
+	// Advanced panels start collapsed.
+	openSlots, openModes, openEmoji, openFaction, openEmpty bool
+	slotFlags                                               map[string]*bool
 	// done keeps the completion panel until settings change; generating marks
 	// a build, as distinct from imports and scans that also set busy.
 	done        bool

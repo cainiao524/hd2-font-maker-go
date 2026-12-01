@@ -86,7 +86,7 @@ func TestCompleteBuildScopesSlotsCoverageAndAtlases(t *testing.T) {
 	if report.ZIPSHA256 == "" || report.ZIPBytes == 0 || report.Output != wantOutput {
 		t.Fatalf("missing saved output identity: hash=%q bytes=%d output=%q want=%q", report.ZIPSHA256, report.ZIPBytes, report.Output, wantOutput)
 	}
-	if len(report.Atlases) != 3 || len(generator.calls) != 2 {
+	if len(report.Atlases) != 2 || len(generator.calls) != 2 {
 		t.Fatalf("atlas dedupe: %d uses/%d jobs", len(report.Atlases), len(generator.calls))
 	}
 	if len(ops.styles) != 1 || ops.styles[0].weight != 600 {
@@ -175,7 +175,7 @@ func TestCompleteBuildScopesSlotsCoverageAndAtlases(t *testing.T) {
 	if len(report.RuntimeSlots) != 1 || !reflect.DeepEqual(report.RuntimeSlots[0].ReplacedSlots, []int{0, 1, 2}) || report.RuntimeSlots[0].RetainedSelectedOriginalSlots != 0 {
 		t.Fatal("incorrect complete replacement slot report")
 	}
-	for _, archive := range []string{"0de4b81e19a79aa8", "41c8eff8188e4862", "09caa46bc556e38f"} {
+	for _, archive := range []string{"41c8eff8188e4862", "09caa46bc556e38f"} {
 		_, payload, _, _ := savedResource(t, files, archive, 5)
 		keys, err := atlas.GlyphKeys(payload)
 		if err != nil {

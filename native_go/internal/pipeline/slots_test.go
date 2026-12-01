@@ -1,0 +1,147 @@
+package pipeline
+
+import (
+	"context"
+	"os"
+	"testing"
+
+	"hd2font/native/internal/atlas"
+	"hd2font/native/internal/coverage"
+	"hd2font/native/internal/inventory"
+)
+
+func TestLatinDoesNotTouchRussianArchive(t *testing.T) {
+	inv, options := pipelineFixture(t)
+	options.Languages = []string{"latin"}
+	if _, err := build(context.Background(), inv, &fakeOps{}, options, nil, (&fakeAtlas{}).generate); err != nil {
+		t.Fatal(err)
+	}
+	files := zipContents(t, options.OutputZIP)
+	if _, ok := files["Fonts/0de4b81e19a79aa8.patch_0"]; ok {
+		t.Fatal("Latin replaced the Russian archive")
+	}
+	if _, ok := files["Fonts/41c8eff8188e4862.patch_0"]; !ok {
+		t.Fatal("Latin did not replace its own archive")
+	}
+}
+
+func TestRussianLeavesEnglishNimbus(t *testing.T) {
+	inv, options := pipelineFixture(t)
+	chars := append([]rune{'?', 'A'}, cyrillic66()...)
+	raw, err := syntheticFont("Synthetic Cyrillic", 500, 1000, chars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(options.FontPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	nimbus := inv.Groups["latin"][0]
+	inv.Groups["ru"] = []*inventory.Face{nimbus}
+	before := append([]byte(nil), resourceBy(inv, "41c8eff8188e4862", "ttf").Payload...)
+	options.Languages = []string{"ru"}
+	if _, err = build(context.Background(), inv, &fakeOps{}, options, nil, (&fakeAtlas{}).generate); err != nil {
+		t.Fatal(err)
+	}
+	files := zipContents(t, options.OutputZIP)
+	if _, ok := files["Fonts/41c8eff8188e4862.patch_0"]; ok {
+		t.Fatal("Russian replaced the English Nimbus archive")
+	}
+	if _, ok := files["Fonts/0de4b81e19a79aa8.patch_0"]; !ok {
+		t.Fatal("Russian did not replace its own archive")
+	}
+	if got := resourceBy(inv, "41c8eff8188e4862", "ttf").Payload; string(got) != string(before) {
+		t.Fatal("English Nimbus payload changed")
+	}
+}
+
+func TestRussianRefusesMissingCyrillic(t *testing.T) {
+	inv, options := pipelineFixture(t)
+	ru := faceFixture(t, "TT Supermolot Neue Medium", 500, '?', 'A', 0x0410)
+	inv.Groups["ru"] = []*inventory.Face{ru}
+	options.Languages = []string{"ru"}
+	if _, err := build(context.Background(), inv, &fakeOps{}, options, nil, (&fakeAtlas{}).generate); err == nil {
+		t.Fatal("accepted a Russian font without the 66 cyrillic letters")
+	}
+}
+
+func TestCJKAtlasModes(t *testing.T) {
+	if len(coverage.ForLanguage("sc")) < 8000 {
+		t.Fatalf("SC completion set = %d", len(coverage.ForLanguage("sc")))
+	}
+	for _, mode := range []string{"replace", "append", "complete"} {
+		t.Run(mode, func(t *testing.T) {
+			inv, options := pipelineFixture(t)
+			options.Languages = []string{"sc"}
+			options.AtlasModes = map[string]string{"sc": mode}
+			if _, err := build(context.Background(), inv, &fakeOps{}, options, nil, (&fakeAtlas{}).generate); err != nil {
+				t.Fatal(err)
+			}
+			files := zipContents(t, options.OutputZIP)
+			for _, archive := range []string{ruArchive, latinArchive} {
+				if _, ok := files["Fonts/"+archive+".patch_0"]; ok {
+					t.Fatalf("SC %s mode emitted %s", mode, archive)
+				}
+			}
+			_, payload, _, _ := savedResource(t, files, scArchive, 5)
+			keys, err := atlas.GlyphKeys(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			set := map[uint32]bool{}
+			for _, cp := range keys {
+				set[cp] = true
+			}
+			if !set[0x4e2d] {
+				t.Fatal("replace target U+4E2D missing")
+			}
+			if mode == "replace" && (set[0x4e8c] || set[0x4e09]) {
+				t.Fatal("replace mode added a character the original table did not have")
+			}
+			if mode != "replace" && !set[0x4e8c] {
+				t.Fatal(mode, "did not append the custom font's extra character")
+			}
+			if mode == "complete" && !set[0x4e09] {
+				t.Fatal("complete mode missed U+4E09 from the original face")
+			}
+			if mode == "append" && set[0x4e09] {
+				t.Fatal("append mode pulled a character only the completion set would add")
+			}
+		})
+	}
+}
+
+func TestEmojiToggleLeavesFactionFonts(t *testing.T) {
+	inv, options := v13ScopeFixture(t)
+	raw, err := syntheticFont("Synthetic Emoji", 400, 1000, []rune{'?', 'A', 0x1f601})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(options.FontPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	options.Languages = []string{"latin"}
+	options.IncludeSymbols = true
+	options.ReplaceEmoji = true
+	if _, err = build(context.Background(), inv, &fakeOps{}, options, nil, (&fakeAtlas{}).generate); err != nil {
+		t.Fatal(err)
+	}
+	files := zipContents(t, options.OutputZIP)
+	if _, ok := files["Fonts/1111111111111111.patch_0"]; !ok {
+		t.Fatal("emoji slot was not replaced")
+	}
+	if _, ok := files["Fonts/2222222222222222.patch_0"]; ok {
+		t.Fatal("faction font was replaced by the emoji toggle")
+	}
+	if _, ok := files["Fonts/"+ruArchive+".patch_0"]; ok {
+		t.Fatal("emoji build replaced the Russian archive")
+	}
+}
+
+func resourceBy(inv *inventory.Inventory, archive, kind string) *inventory.Resource {
+	for _, r := range inv.Resources {
+		if r.Archive == archive && r.Kind == kind {
+			return r
+		}
+	}
+	return nil
+}

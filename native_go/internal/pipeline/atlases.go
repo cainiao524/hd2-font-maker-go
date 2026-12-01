@@ -370,6 +370,16 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			keysByArchive[archive] = mergeKeyList(keys, extra)
 		}
 	}
+	if s.base != nil {
+		for archive, keys := range keysByArchive {
+			group, _ := inventory.AtlasGroup(archive)
+			extra := s.cjkExtraKeys(group, keys)
+			if len(extra) == 0 {
+				continue
+			}
+			keysByArchive[archive] = mergeKeyList(keys, extra)
+		}
+	}
 
 	jobIDs := make(map[string]int)
 	var jobs []atlasJob
@@ -387,6 +397,9 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		})
 		// Match runtime-font fallback order: siblings fill gaps before the game.
 		original = append(s.familyFallbacks(custom, int(use.Template.Weight)), original...)
+		if s.atlasMode(use.Group) == "complete" {
+			original = append(original, s.fallbackChain(original)...)
+		}
 		keys := keysByArchive[use.Archive]
 		sources := effectiveSources(custom, original, keys)
 		if use.Group == "latin" {
@@ -408,10 +421,22 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		if !ok {
 			j = len(jobs)
 			jobIDs[id] = j
-			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, sources: sources, width: width, height: height, bold: use.Baked.Entry.NameID == scBoldTable, original: levelZero(use.Texture)})
+			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, sources: sources, width: width, height: height, bold: boldTable(use.Baked.Entry.NameID) && s.atlasMode(use.Group) != "replace", original: levelZero(use.Texture)})
 		}
 		useJobs[i] = j
-		extraKeys[i] = atlasExtraKeys(use.Group, chinese, latinSelected)
+		bakedKeys, err := atlas.GlyphKeys(use.Baked.Payload)
+		if err != nil {
+			return err
+		}
+		have := make(map[uint32]bool, len(bakedKeys))
+		for _, cp := range bakedKeys {
+			have[cp] = true
+		}
+		for _, cp := range keys {
+			if !have[cp] {
+				extraKeys[i] = append(extraKeys[i], cp)
+			}
+		}
 	}
 
 	s.report.Performance["unique_atlases"] = len(jobs)
@@ -455,7 +480,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 				return atlasOutput{}, err
 			}
 			var offset, origInk, sourceInk float64
-			if job.bold && s.options.CompleteSC {
+			if job.bold {
 				origInk, sourceInk, offset = boldMatch(job.original, result.Image)
 				atlas.ShiftDistance(result.Image, offset, atlas.PixelRange)
 			}
@@ -501,5 +526,27 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			})
 		}
 	}
+	s.report.ModeSizes = append(s.report.ModeSizes, s.modeSizes()...)
 	return nil
+}
+
+func (s *buildState) modeSizes() []ModeSize {
+	var out []ModeSize
+	for _, group := range []string{"sc", "tc", "jp", "ko"} {
+		if _, ok := s.selected[group]; !ok {
+			continue
+		}
+		original := 0
+		for _, use := range s.atlasUses {
+			if use.Group == group {
+				original += originalGlyphCount(use.Baked.Payload)
+			}
+		}
+		custom := 0
+		if s.base != nil {
+			custom = len(s.base.Chars)
+		}
+		out = append(out, estimateModes(group, original, custom)...)
+	}
+	return out
 }

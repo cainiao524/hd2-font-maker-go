@@ -9,7 +9,7 @@ import (
 var atlasGroups = []struct{ archive, group string }{
 	{"09caa46bc556e38f", "sc"}, {"c0b7644cc5c4aaa8", "tc"},
 	{"f7b9c03fff72ffd3", "jp"}, {"9212d7034dc5d55a", "ko"},
-	{"0de4b81e19a79aa8", "latin"}, {"41c8eff8188e4862", "latin"},
+	{"0de4b81e19a79aa8", "ru"}, {"41c8eff8188e4862", "latin"},
 }
 
 func AtlasGroup(archive string) (string, bool) {
@@ -55,10 +55,11 @@ func (inv *Inventory) SelectAtlases(groups []string) ([]AtlasSelection, error) {
 		var originals []*Face
 		seen := make(map[string]bool)
 		add := func(f *Face) {
-			if f.Group == item.group && !seen[f.Digest] {
-				seen[f.Digest] = true
-				originals = append(originals, f)
+			if f == nil || seen[f.Digest] {
+				return
 			}
+			seen[f.Digest] = true
+			originals = append(originals, f)
 		}
 		for _, r := range inv.Resources {
 			if r.Archive != item.archive {
@@ -71,7 +72,9 @@ func (inv *Inventory) SelectAtlases(groups []string) ([]AtlasSelection, error) {
 				textures = append(textures, r)
 			}
 			for _, f := range r.Faces {
-				add(f)
+				if f != nil && f.Group == item.group {
+					add(f)
+				}
 			}
 		}
 		if len(baked) == 0 {

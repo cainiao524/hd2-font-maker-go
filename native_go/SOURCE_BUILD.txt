@@ -1,7 +1,10 @@
-HD2 Font Maker 2.2.7-test2 native source
+HD2 Font Maker 2.2.7-test3 native source
 =========================================
 
-Version 2.2.7-test2 is a pre-release. Each atlas keeps its original width
+Version 2.2.7-test3 is a pre-release. It keeps the normal zip layout.
+Russian is a separate language with two slots. CJK atlases have replace,
+append, and complete modes. It does not extract DLLs at runtime and it is
+not a single executable. Version 2.2.7-test2 is a pre-release. Each atlas keeps its original width
 and grows only in height. Simplified Chinese UI atlases can be completed
 from the game's Ying Hei or redrawn from a custom font. It was not verified
 in game. Version 2.2.7-test1 caps MTSDF atlases at 2048 px wide,
