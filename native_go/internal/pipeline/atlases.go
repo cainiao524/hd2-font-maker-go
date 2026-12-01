@@ -72,7 +72,7 @@ func effectiveSources(custom *inventory.Face, originals []*inventory.Face, keys 
 		seen[face.Digest] = true
 		var chars []rune
 		for cp := range remaining {
-			if _, ok := face.Chars[cp]; ok {
+			if faceDraws(face, cp) {
 				chars = append(chars, cp)
 				delete(remaining, cp)
 			}
@@ -156,7 +156,7 @@ func preferGamePunctuation(sources []effectiveSource, game []*inventory.Face, us
 		}
 		var dest *inventory.Face
 		for _, face := range game {
-			if _, ok := face.Chars[cp]; ok {
+			if faceDraws(face, cp) {
 				dest = face
 				break
 			}

@@ -145,7 +145,7 @@ func (s *buildState) completeSimplified(generate atlasGenerator) (*Report, error
 		var missing []rune
 		for _, cp := range target {
 			if !have[uint32(cp)] {
-				if _, ok := face.Chars[cp]; ok {
+				if faceDraws(face, cp) {
 					missing = append(missing, cp)
 				}
 			}

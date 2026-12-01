@@ -223,7 +223,7 @@ func (s *buildState) canDraw(cp rune, group, mode string) bool {
 		if face == nil {
 			continue
 		}
-		if _, ok := face.Chars[cp]; ok {
+		if faceDraws(face, cp) {
 			return true
 		}
 	}

@@ -1,0 +1,20 @@
+HD2 Font Maker 2.2.7-test6 验证记录
+验证日期：2026-12-01
+
+本版内容
+- CFF 和 CFF2 里没有轮廓的非空白字形，会从 cmap 去掉，和 TrueType 一样。
+- 空格、Unicode 空白和零宽字符保留。
+- 图集选字不把空白 CFF 字形算成「字体里有这个字」。
+- 界面没有改。
+
+测试与构建
+- 不在真实 Windows 上。Go 1.27.4，CGO_ENABLED=0，交叉编译 Windows amd64，Wine 9.0 执行。范围与 test.ps1 相同。
+- go test -json：通过 746，跳过 19，失败 0。
+- native_go：通过 660，跳过 16。
+- mygoapp 三个包：通过 86，跳过 3。
+- 两个模块的 go vet 没有输出。
+
+未验证
+- 没有装进游戏，没有在真实 Windows 桌面运行。
+- 带 blend 的 CFF2，以及带局部子程序的 CID，不会被判成空白。
+- v2.2.6 仍是最新版。

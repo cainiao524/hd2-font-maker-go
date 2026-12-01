@@ -1,7 +1,8 @@
-HD2 Font Maker 2.2.7-test5 native source
+HD2 Font Maker 2.2.7-test6 native source
 =========================================
 
-Version 2.2.7-test5 is a pre-release. Each language can import its own
+Version 2.2.7-test6 is a pre-release. Blank CFF and CFF2 glyphs are
+removed from the cmap the same way blank TrueType glyphs are. Version 2.2.7-test5 is a pre-release. Each language can import its own
 font, and each weight slot binds to a 400, 500, or 700 tier. Version 2.2.7-test4 is a pre-release. The completion-mode control is a
 visible three-way button, each advanced summary sits on its own header,
 and a slot switch that is on uses the custom font. Version 2.2.7-test3 is a pre-release. It keeps the normal zip layout.
