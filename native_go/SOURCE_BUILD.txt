@@ -1,7 +1,10 @@
-HD2 Font Maker 2.2.6 native source
-====================================
+HD2 Font Maker 2.2.7-test1 native source
+=========================================
 
-Version 2.2.6 keeps Go 1.27.4 and MyGo v0.9.1. The default preview sample
+Version 2.2.7-test1 is a pre-release. It caps MTSDF atlases at 2048 px wide,
+pads glyphs, keeps kerning, matches U+00A0 to the user font's space, and no
+longer replaces Latin when only Simplified Chinese is selected. It was not
+verified in game. Version 2.2.6 keeps Go 1.27.4 and MyGo v0.9.1. The default preview sample
 now includes Simplified Chinese, Traditional Chinese, Japanese, Korean, and
 English, plus the Player G4 line. Other interface languages keep their own
 slogan first. A saved copy of a previous default sample is replaced; custom

@@ -4,6 +4,7 @@
 package atlas
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -14,6 +15,14 @@ const (
 	EmSize          = 32
 	PixelRange      = 8
 	GlyphHeaderSize = 88
+	// MaxAtlasWidth is the widest baked texture the game renders correctly.
+	// Wider sheets put glyphs on the right edge, which the game draws inverted.
+	MaxAtlasWidth = 2048
+	// GlyphPadding is the gap between baked glyphs. The original Latin sheet
+	// uses 2 px; a zero gap leaves white dots in the mip chain.
+	GlyphPadding = 2
+	// OuterPadding keeps every glyph off the texture border.
+	OuterPadding = 1
 )
 
 // Bounds uses the generator's top-origin coordinates.
@@ -71,10 +80,28 @@ func GlyphKeys(payload []byte) ([]uint32, error) {
 	return keys, nil
 }
 
+// Kerning is one pair emitted by msdf-atlas-gen. Advance is in ems, the same
+// unit as Glyph.Advance. The baked record stores that advance in pixels.
+type Kerning struct {
+	Left, Right uint32
+	Advance     float64
+}
+
 // ReplaceGlyphTable merges extra keys, rescales the original line metrics, and
 // writes sorted keys and 28-byte metrics with no kerning. Missing keys (including
 // sentinel zero) use U+25A1 if present, otherwise '?', matching atlas.py.
 func ReplaceGlyphTable(original []byte, width, height int, glyphs map[rune]Glyph, extraKeys ...uint32) ([]byte, error) {
+	return ReplaceGlyphTableWithKerning(original, width, height, glyphs, nil, extraKeys...)
+}
+
+// ReplaceGlyphTableWithKerning is ReplaceGlyphTable plus kerning pairs.
+// Each baked pair is 12 bytes: uint32 left Unicode, uint32 right Unicode, and
+// float32 pixel adjustment. That is the stride GlyphKeys already requires
+// (count at byte 76, records immediately after the 32-byte glyph rows). The
+// three fields follow the rest of this little-endian table and the generator's
+// unicode1/unicode2/advance. No shipping atlas in this repo has a non-zero
+// kerning section to compare against.
+func ReplaceGlyphTableWithKerning(original []byte, width, height int, glyphs map[rune]Glyph, kerns []Kerning, extraKeys ...uint32) ([]byte, error) {
 	keys, err := GlyphKeys(original)
 	if err != nil {
 		return nil, err
@@ -99,7 +126,16 @@ func ReplaceGlyphTable(original []byte, width, height int, glyphs map[rune]Glyph
 	if uint64(len(keys)) > (math.MaxUint32-GlyphHeaderSize)/32 {
 		return nil, fmt.Errorf("glyph table is too large")
 	}
-	out := make([]byte, GlyphHeaderSize+32*len(keys))
+	present := make(map[uint32]bool, len(keys))
+	for _, cp := range keys {
+		present[cp] = true
+	}
+	written := bakeKerning(kerns, present)
+	kernStart := GlyphHeaderSize + 32*len(keys)
+	if uint64(len(written)) > (math.MaxUint32-uint64(kernStart))/12 {
+		return nil, fmt.Errorf("kerning table is too large")
+	}
+	out := make([]byte, kernStart+12*len(written))
 	copy(out, original[:GlyphHeaderSize])
 	oldSize, oldHeight, oldBase := readFloat(original, 8), readFloat(original, 12), readFloat(original, 16)
 	if oldSize <= 0 || math.IsNaN(oldSize) || math.IsInf(oldSize, 0) {
@@ -114,7 +150,7 @@ func ReplaceGlyphTable(original []byte, width, height int, glyphs map[rune]Glyph
 	}
 	putFloat(out, 36, PixelRange)
 	putMetrics(out, 40, defaultMetrics)
-	for i, v := range []uint32{uint32(len(keys)), GlyphHeaderSize, 0, uint32(len(out)), 0} {
+	for i, v := range []uint32{uint32(len(keys)), GlyphHeaderSize, uint32(len(written)), uint32(kernStart), 0} {
 		binary.LittleEndian.PutUint32(out[68+4*i:], v)
 	}
 	for i, cp := range keys {
@@ -130,7 +166,49 @@ func ReplaceGlyphTable(original []byte, width, height int, glyphs map[rune]Glyph
 		}
 		putMetrics(out, GlyphHeaderSize+4*len(keys)+28*i, m)
 	}
+	for i, pair := range written {
+		off := kernStart + 12*i
+		binary.LittleEndian.PutUint32(out[off:], pair.Left)
+		binary.LittleEndian.PutUint32(out[off+4:], pair.Right)
+		putFloat(out, off+8, pair.Advance*EmSize)
+	}
 	return out, nil
+}
+
+type bakedKern struct {
+	Left, Right uint32
+	Advance     float64
+}
+
+// bakeKerning keeps the first pair for each ordered couple, drops pairs whose
+// characters are not in the baked key set, and sorts by left then right.
+func bakeKerning(kerns []Kerning, present map[uint32]bool) []bakedKern {
+	type key struct{ left, right uint32 }
+	chosen := make(map[key]float64)
+	var order []key
+	for _, pair := range kerns {
+		if !present[pair.Left] || !present[pair.Right] {
+			continue
+		}
+		adv := pair.Advance * EmSize
+		if math.IsNaN(adv) || math.IsInf(adv, 0) || adv == 0 || math.Abs(adv) > math.MaxFloat32 {
+			continue
+		}
+		id := key{pair.Left, pair.Right}
+		if _, ok := chosen[id]; ok {
+			continue
+		}
+		chosen[id] = pair.Advance
+		order = append(order, id)
+	}
+	slices.SortFunc(order, func(a, b key) int {
+		return cmp.Or(cmp.Compare(a.left, b.left), cmp.Compare(a.right, b.right))
+	})
+	out := make([]bakedKern, len(order))
+	for i, id := range order {
+		out[i] = bakedKern{id.left, id.right, chosen[id]}
+	}
+	return out
 }
 
 func readFloat(b []byte, offset int) float64 {

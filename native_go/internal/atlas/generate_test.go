@@ -147,7 +147,18 @@ func TestNativeGenerate(t *testing.T) {
 	if err := json.Unmarshal(a.Metadata, &metadata); err != nil {
 		t.Fatal(err)
 	}
-	checkNoKerning(t, metadata)
+	checkKerning(t, metadata, a.Kerning)
+	baked, err := ReplaceGlyphTableWithKerning(tableFixture([]uint32{'?', 'A', 'B'}, 0), a.Image.Bounds().Dx(), a.Image.Bounds().Dy(), a.Glyphs, a.Kerning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kernAt := 88 + 32*3
+	if binary.LittleEndian.Uint32(baked[76:]) == 0 {
+		t.Fatal("baked table dropped the kerning pair")
+	}
+	if got := readFloat(baked, kernAt+8); math.Abs(got-(-1.6)) > 1e-3 {
+		t.Fatalf("baked kern advance = %g px, want -1.6", got)
+	}
 	entries, err := os.ReadDir(work)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("temporary atlas files retained: %v %v", entries, err)
@@ -157,7 +168,7 @@ func TestNativeGenerate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(a.Pixels, b.Pixels) || !reflect.DeepEqual(a.Glyphs, b.Glyphs) {
+	if !bytes.Equal(a.Pixels, b.Pixels) || !reflect.DeepEqual(a.Glyphs, b.Glyphs) || !reflect.DeepEqual(a.Kerning, b.Kerning) {
 		t.Fatal("thread count changed output")
 	}
 	// A single source uses the generator's non-variant JSON shape.
@@ -177,22 +188,159 @@ func TestNativeGenerate(t *testing.T) {
 	}
 }
 
-func checkNoKerning(t *testing.T, v any) {
+func checkKerning(t *testing.T, metadata map[string]any, pairs []Kerning) {
 	t.Helper()
+	// Multi-font output nests kerning under variants. A single font puts it
+	// at the top level. Either place is the generator's pair list.
+	if !kerningPresent(metadata) {
+		encoded, _ := json.Marshal(metadata)
+		t.Fatalf("generator omitted kerning: %s", encoded)
+	}
+	var found bool
+	for _, pair := range pairs {
+		// syntheticTTF kerns glyph 1 ('?') with glyph 2 ('A') by -50/1000 em.
+		if pair.Left == '?' && pair.Right == 'A' {
+			found = true
+			if math.Abs(pair.Advance-(-0.05)) > 1e-4 {
+				t.Fatalf("kern advance = %g em, want -0.05", pair.Advance)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("missing ?/A kerning pair: %+v", pairs)
+	}
+}
+
+func kerningPresent(v any) bool {
 	switch node := v.(type) {
 	case map[string]any:
-		for key, child := range node {
-			if key == "kerning" {
-				if entries, ok := child.([]any); ok && len(entries) > 0 {
-					t.Fatal("generated kerning pairs")
-				}
+		if entries, ok := node["kerning"].([]any); ok && len(entries) > 0 {
+			return true
+		}
+		for _, child := range node {
+			if kerningPresent(child) {
+				return true
 			}
-			checkNoKerning(t, child)
 		}
 	case []any:
 		for _, child := range node {
-			checkNoKerning(t, child)
+			if kerningPresent(child) {
+				return true
+			}
 		}
+	}
+	return false
+}
+
+func TestTallerHeightsPreserveArea(t *testing.T) {
+	got := tallerHeights(4096, 2048, MaxAtlasWidth)
+	if len(got) == 0 || got[0] != 4096 {
+		t.Fatalf("heights = %v, want to start at 4096", got)
+	}
+	if tallerHeights(128, 64, 64)[0] < 128 {
+		t.Fatal("halving the width did not grow the height")
+	}
+}
+
+func TestAtlasWidthCapAndPadding(t *testing.T) {
+	helper := os.Getenv("HD2_MSDF_ATLAS_GEN")
+	if helper == "" {
+		if runtime.GOOS != "windows" {
+			t.Skip("bundled generator is Windows-only; set HD2_MSDF_ATLAS_GEN to a native build")
+		}
+		helper = filepath.Join("..", "..", "..", "vendor", "msdf-atlas-gen", "msdf-atlas-gen.exe")
+	}
+	helper, err := filepath.Abs(helper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chars := []rune{'?'}
+	for cp := rune('A'); cp <= 'Z'; cp++ {
+		chars = append(chars, cp)
+	}
+	root := t.TempDir()
+	font := filepath.Join(root, "wide.ttf")
+	if err := os.WriteFile(font, syntheticTTF(chars, 700), 0600); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{Executable: helper, WorkDir: filepath.Join(root, "work"), Threads: 1, Keys: chars}
+	natural, err := Generate(context.Background(), []Source{{FontPath: font, Charset: chars, Name: "wide"}}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	width := natural.Image.Bounds().Dx()
+	if width > MaxAtlasWidth {
+		t.Fatalf("default atlas is %d px wide", width)
+	}
+	assertGlyphSpacing(t, natural)
+	capWidth := width / 2
+	if capWidth < 16 {
+		t.Fatal("fixture never grew wide enough to prove the cap")
+	}
+	opts.MaxWidth = capWidth
+	capped, err := Generate(context.Background(), []Source{{FontPath: font, Charset: chars, Name: "wide"}}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if capped.Image.Bounds().Dx() > capWidth {
+		t.Fatalf("capped width = %d, limit %d", capped.Image.Bounds().Dx(), capWidth)
+	}
+	if capped.Image.Bounds().Dy() < natural.Image.Bounds().Dy() {
+		t.Fatalf("height shrank from %d to %d", natural.Image.Bounds().Dy(), capped.Image.Bounds().Dy())
+	}
+	assertGlyphSpacing(t, capped)
+}
+
+func assertGlyphSpacing(t *testing.T, result *Result) {
+	t.Helper()
+	w := float64(result.Image.Bounds().Dx())
+	h := float64(result.Image.Bounds().Dy())
+	var boxes []Bounds
+	for _, glyph := range result.Glyphs {
+		if glyph.AtlasBounds == nil {
+			continue
+		}
+		box := *glyph.AtlasBounds
+		if box.Left < float64(OuterPadding)-0.01 || box.Top < float64(OuterPadding)-0.01 || box.Right > w-float64(OuterPadding)+0.01 || box.Bottom > h-float64(OuterPadding)+0.01 {
+			t.Fatalf("U+%04X bounds %+v touch the %.0fx%.0f edge", glyph.Unicode, box, w, h)
+		}
+		boxes = append(boxes, box)
+	}
+	if len(boxes) < 2 {
+		t.Fatal("not enough placed glyphs to measure padding")
+	}
+	for i := range boxes {
+		for j := i + 1; j < len(boxes); j++ {
+			if gap := boundsGap(boxes[i], boxes[j]); gap+0.01 < float64(GlyphPadding) {
+				t.Fatalf("glyph gap %g px is under %d", gap, GlyphPadding)
+			}
+		}
+	}
+}
+
+func boundsGap(a, b Bounds) float64 {
+	var dx, dy float64
+	switch {
+	case a.Right <= b.Left:
+		dx = b.Left - a.Right
+	case b.Right <= a.Left:
+		dx = a.Left - b.Right
+	}
+	switch {
+	case a.Bottom <= b.Top:
+		dy = b.Top - a.Bottom
+	case b.Bottom <= a.Top:
+		dy = a.Top - b.Bottom
+	}
+	switch {
+	case dx > 0 && dy > 0:
+		return math.Hypot(dx, dy)
+	case dx > 0:
+		return dx
+	case dy > 0:
+		return dy
+	default:
+		return 0
 	}
 }
 

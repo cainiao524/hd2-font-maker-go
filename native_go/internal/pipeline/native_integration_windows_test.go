@@ -33,6 +33,7 @@ func TestNativeSyntheticBuild(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			inv, options := pipelineFixture(t)
+			options.Languages = []string{"sc", "latin"}
 			options.BinDir = bin
 			options.ProcessOutlines = outlines
 			options.AtlasExecutable = filepath.Join(bin, "..", "..", "vendor", "msdf-atlas-gen", "msdf-atlas-gen.exe")

@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"slices"
@@ -91,8 +92,12 @@ func TestV13LanguagePlanDoesNotExpandSupplementalGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(selected) != 2 || selected["latin"].Path == "" || selected["sc"].Path == "" {
-		t.Fatalf("SC scope = %v, want latin+sc", selected)
+	if len(selected) != 1 || selected["sc"].Path == "" || selected["latin"].Path != "" {
+		t.Fatalf("SC scope = %v, want sc only", selected)
+	}
+	latinRow := coverageIndex(coverage, "latin")
+	if latinRow.Selected || latinRow.Reason != "outside_language_scope" {
+		t.Fatalf("SC selected Latin: %+v", latinRow)
 	}
 	for _, group := range []string{"tc", "jp", "ko", "arabic", "bengali", "devanagari", "thai", "emoji", "special"} {
 		row := coverageIndex(coverage, group)
@@ -119,16 +124,14 @@ func TestV13BuildUsesExactScopeAndFallbackSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Version != "2.2.6" || report.EngineProfile != "python-1.3.7-parity-v1" {
+	if report.Version != "2.2.7-test1" || report.EngineProfile != "python-1.3.7-parity-v1" {
 		t.Fatalf("wrong product profile: %s / %s", report.Version, report.EngineProfile)
 	}
 	coverage := coverageByGroup(report)
-	for _, group := range []string{"latin", "sc"} {
-		if !coverage[group].Selected {
-			t.Errorf("required group %s was not selected", group)
-		}
+	if !coverage["sc"].Selected {
+		t.Error("required group sc was not selected")
 	}
-	for _, group := range []string{"tc", "jp", "ko", "arabic", "bengali", "devanagari", "thai", "emoji", "special"} {
+	for _, group := range []string{"latin", "tc", "jp", "ko", "arabic", "bengali", "devanagari", "thai", "emoji", "special"} {
 		if coverage[group].Selected {
 			t.Errorf("outside-scope group %s was selected", group)
 		}
@@ -145,30 +148,22 @@ func TestV13BuildUsesExactScopeAndFallbackSources(t *testing.T) {
 		}
 		slices.Sort(groups)
 		return groups
-	}(), []string{"latin", "sc"}) {
-		t.Fatalf("atlas groups = %v, want latin+sc", atlasGroups)
+	}(), []string{"sc"}) {
+		t.Fatalf("atlas groups = %v, want sc", atlasGroups)
 	}
 
 	files := zipContents(t, options.OutputZIP)
-	for _, archive := range []string{"c0b7644cc5c4aaa8", "f7b9c03fff72ffd3", "9212d7034dc5d55a", "a000000000000001"} {
+	for _, archive := range []string{"0de4b81e19a79aa8", "41c8eff8188e4862", "c0b7644cc5c4aaa8", "f7b9c03fff72ffd3", "9212d7034dc5d55a", "a000000000000001"} {
 		if _, ok := files["Fonts/"+archive+".patch_0"]; ok {
 			t.Errorf("outside-scope archive %s was emitted", archive)
 		}
 	}
-	_, latinPayload, _, _ := savedResource(t, files, "0de4b81e19a79aa8", 4)
 	_, scPayload, _, _ := savedResource(t, files, "09caa46bc556e38f", 4)
-	latin, err := inventory.InspectFace(latinPayload[16:])
-	if err != nil {
-		t.Fatal(err)
-	}
 	sc, err := inventory.InspectFace(scPayload[16:])
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, cp := range []rune{'?', 'A', 0x4e2d, 0x4e8c, 0x1f600} {
-		if _, ok := latin.Chars[cp]; !ok {
-			t.Errorf("Latin output lost complete custom source U+%04X", cp)
-		}
 		if _, ok := sc.Chars[cp]; !ok {
 			t.Errorf("SC output lost complete custom source U+%04X", cp)
 		}
@@ -177,9 +172,27 @@ func TestV13BuildUsesExactScopeAndFallbackSources(t *testing.T) {
 		if _, ok := sc.Chars[cp]; !ok {
 			t.Errorf("SC output lost its SC/TC fallback U+%04X", cp)
 		}
-		if _, ok := latin.Chars[cp]; ok {
-			t.Errorf("Latin output received unrelated SC/TC fallback U+%04X", cp)
+	}
+	_, runtime, _, _ := savedResource(t, files, "3333333333333333", 9)
+	parts, err := archiveio.RuntimeParts(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var originalRuntime *inventory.Resource
+	for _, r := range inv.Resources {
+		if r.Kind == "runtime_font" {
+			originalRuntime = r
 		}
+	}
+	old, err := archiveio.RuntimeParts(originalRuntime.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(parts[0].Data, old[0].Data) {
+		t.Fatal("SC-only replaced the Latin runtime slot")
+	}
+	if bytes.Equal(parts[1].Data, old[1].Data) {
+		t.Fatal("SC-only left the selected SC runtime slot unchanged")
 	}
 }
 
@@ -220,7 +233,7 @@ func TestV13AtlasKeysAndSourcesFollowReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Version != "2.2.6" || report.EngineProfile != "python-1.3.7-parity-v1" {
+	if report.Version != "2.2.7-test1" || report.EngineProfile != "python-1.3.7-parity-v1" {
 		t.Fatalf("wrong 1.3 product profile: %s / %s", report.Version, report.EngineProfile)
 	}
 	chinese, err := chineseUIKit(inv)

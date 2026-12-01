@@ -94,19 +94,22 @@ func TestNativeV13AtlasSourcePrecedence(t *testing.T) {
 		}
 	}
 	files := zipContents(t, options.OutputZIP)
-	for _, archive := range []string{"0de4b81e19a79aa8", "41c8eff8188e4862", "09caa46bc556e38f"} {
-		_, payload, _, _ := savedResource(t, files, archive, 4)
-		out, err := inventory.InspectFace(payload[16:])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if out.Advances[0x4e2d] != 750 {
-			t.Errorf("%s lost authored U+4E2D advance: %d", archive, out.Advances[0x4e2d])
+	_, payload, _, _ := savedResource(t, files, "09caa46bc556e38f", 4)
+	out, err := inventory.InspectFace(payload[16:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Advances[0x4e2d] != 750 {
+		t.Errorf("SC lost authored U+4E2D advance: %d", out.Advances[0x4e2d])
+	}
+	for _, archive := range []string{"0de4b81e19a79aa8", "41c8eff8188e4862"} {
+		if _, ok := files["Fonts/"+archive+".patch_0"]; ok {
+			t.Errorf("SC-only emitted Latin archive %s", archive)
 		}
 	}
 	for archive := range inventory.AtlasGroups() {
 		group, _ := inventory.AtlasGroup(archive)
-		if group != "latin" && group != "sc" {
+		if group != "sc" {
 			if _, ok := files["Fonts/"+archive+".patch_0"]; ok {
 				t.Errorf("unselected atlas archive %s emitted", archive)
 			}

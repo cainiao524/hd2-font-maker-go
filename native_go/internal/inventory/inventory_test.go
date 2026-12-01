@@ -350,8 +350,12 @@ func TestLanguageScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(selected) != 2 || selected["sc"].Index != 2 || selected["latin"].Path == "" {
-		t.Fatal("wrong language plan", selected)
+	if len(selected) != 1 || selected["sc"].Index != 2 || selected["latin"].Path != "" {
+		t.Fatal("SC-only plan included Latin", selected)
+	}
+	both, _, err := LanguagePlan(inv, custom, "custom.ttf", 2, []string{"sc", "latin"}, false)
+	if err != nil || both["sc"].Path == "" || both["latin"].Path == "" {
+		t.Fatal("explicit Latin was not selected", both, err)
 	}
 	for _, row := range coverage {
 		if (row.Group == "tc" || row.Group == "emoji") && row.Selected {

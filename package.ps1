@@ -2,8 +2,10 @@ param([string]$Go, [switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $versionText = [IO.File]::ReadAllText((Join-Path $projectRoot 'native_go/mygoapp/axes.go'))
-$version = [regex]::Match($versionText, 'const Version = "([0-9]+\.[0-9]+\.[0-9]+)"').Groups[1].Value
-if (!$version) { throw 'Application version was not found' }
+$versionMatch = [regex]::Match($versionText, 'const Version = "([0-9]+\.[0-9]+\.[0-9]+)([^"]*)"')
+$baseVersion = $versionMatch.Groups[1].Value
+$version = $baseVersion + $versionMatch.Groups[2].Value
+if (!$baseVersion) { throw 'Application version was not found' }
 $validationFile = "VALIDATION-$version.zh-CN.txt"
 if (!$SkipBuild) {
     if (!$Go) { $Go = Join-Path $projectRoot '.toolchains/go1.27.4/go/bin/go.exe' }
@@ -13,8 +15,11 @@ if (!$SkipBuild) {
 
 $bin = Join-Path $projectRoot 'native_go/mygoapp/bin'
 $exe = Get-Item -LiteralPath (Join-Path $bin 'HD2FontMaker.exe')
-if ($exe.VersionInfo.FileVersion -ne "$version.0" -or $exe.VersionInfo.ProductVersion -ne "$version.0") {
-    throw 'The executable version does not match the source; rebuild resources and the application'
+$fileVersion = "$baseVersion.0"
+$productVersion = $fileVersion
+if ($versionMatch.Groups[2].Value) { $productVersion = $version }
+if ($exe.VersionInfo.FileVersion -ne $fileVersion -or $exe.VersionInfo.ProductVersion -ne $productVersion) {
+    throw "The executable version does not match the source ($($exe.VersionInfo.FileVersion) / $($exe.VersionInfo.ProductVersion)); rebuild resources and the application"
 }
 $dist = Join-Path $projectRoot 'dist'
 $stage = Join-Path $projectRoot ('.local-snapshot/package-' + [guid]::NewGuid().ToString('N'))

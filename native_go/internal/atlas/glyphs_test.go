@@ -94,6 +94,47 @@ func TestReplaceGlyphTable(t *testing.T) {
 	}
 }
 
+func TestBakedKerningRecord(t *testing.T) {
+	original := tableFixture([]uint32{'A', 'V'}, 0)
+	glyphs := map[rune]Glyph{'?': {Advance: 0.5}, 'A': {Advance: 0.6}, 'V': {Advance: 0.7}}
+	kerns := []Kerning{
+		{Left: 'V', Right: 'A', Advance: -0.1},
+		{Left: 'A', Right: 'V', Advance: -0.05},
+		{Left: 'A', Right: 'V', Advance: -0.9},
+		{Left: 'A', Right: 'Z', Advance: -0.2},
+		{Left: 'A', Right: 'A', Advance: 0},
+	}
+	out, err := ReplaceGlyphTableWithKerning(original, 64, 64, glyphs, kerns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := GlyphKeys(out)
+	if err != nil || !reflect.DeepEqual(keys, []uint32{'A', 'V'}) {
+		t.Fatalf("keys=%v err=%v", keys, err)
+	}
+	if got := binary.LittleEndian.Uint32(out[76:]); got != 2 {
+		t.Fatalf("kern count = %d", got)
+	}
+	kernAt := 88 + 32*len(keys)
+	if binary.LittleEndian.Uint32(out[80:]) != uint32(kernAt) || len(out) != kernAt+24 {
+		t.Fatalf("kern section = %d len %d", binary.LittleEndian.Uint32(out[80:]), len(out))
+	}
+	// Sorted, first pair wins, missing and zero pairs are dropped. Advance is ems × 32 px.
+	want := []struct {
+		left, right uint32
+		advance     float64
+	}{{'A', 'V', -1.6}, {'V', 'A', -3.2}}
+	for i, row := range want {
+		off := kernAt + 12*i
+		if binary.LittleEndian.Uint32(out[off:]) != row.left || binary.LittleEndian.Uint32(out[off+4:]) != row.right {
+			t.Fatalf("pair %d = U+%04X U+%04X", i, binary.LittleEndian.Uint32(out[off:]), binary.LittleEndian.Uint32(out[off+4:]))
+		}
+		if got := readFloat(out, off+8); math.Abs(got-row.advance) > 1e-4 {
+			t.Fatalf("pair %d advance = %g, want %g", i, got, row.advance)
+		}
+	}
+}
+
 func TestDefaultGlyphAndInvalidMetrics(t *testing.T) {
 	original := tableFixture([]uint32{0, 65}, 0)
 	for _, tc := range []struct {

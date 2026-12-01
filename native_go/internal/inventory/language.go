@@ -40,7 +40,9 @@ type LanguageInfo struct {
 
 func LanguageDefinitions() []LanguageInfo {
 	return []LanguageInfo{
-		{"sc", "简体中文", []string{"latin", "sc"}},
+		// Simplified Chinese does not include the shared Western group.
+		// Select latin to replace those fonts and the Latin/Cyrillic atlases.
+		{"sc", "简体中文", []string{"sc"}},
 		{"tc", "繁體中文", []string{"latin", "tc"}},
 		{"latin", "英语 / 西文共用", []string{"latin"}},
 		{"jp", "日本語", []string{"latin", "jp"}},

@@ -77,6 +77,129 @@ func effectiveSources(custom *inventory.Face, originals []*inventory.Face, keys 
 	return result
 }
 
+// latinProportionalPunctuation is fullwidth in CJK fonts and proportional in
+// the game's Latin and Cyrillic faces: ‘’“”—–…·×°¢£¤¥.
+var latinProportionalPunctuation = []rune{
+	0x2018, 0x2019, 0x201C, 0x201D,
+	0x2013, 0x2014, 0x2026,
+	0x00B7, 0x00D7, 0x00B0,
+	0x00A2, 0x00A3, 0x00A4, 0x00A5,
+}
+
+func userFaces(custom *inventory.Face, family []*inventory.Face) map[string]bool {
+	user := map[string]bool{}
+	if custom != nil {
+		user[custom.Digest] = true
+	}
+	for _, face := range family {
+		if face != nil {
+			user[face.Digest] = true
+		}
+	}
+	return user
+}
+
+func gameFaces(original []*inventory.Face, custom *inventory.Face, family []*inventory.Face) []*inventory.Face {
+	user := userFaces(custom, family)
+	var game []*inventory.Face
+	for _, face := range original {
+		if face != nil && !user[face.Digest] {
+			game = append(game, face)
+		}
+	}
+	return game
+}
+
+func fullwidthAdvance(face *inventory.Face, cp rune) bool {
+	if face == nil || face.UnitsPerEm == 0 {
+		return false
+	}
+	advance, ok := face.Advances[cp]
+	if !ok {
+		return false
+	}
+	return uint32(advance)*10 >= uint32(face.UnitsPerEm)*9
+}
+
+func containsRune(chars []rune, cp rune) bool {
+	for _, c := range chars {
+		if c == cp {
+			return true
+		}
+	}
+	return false
+}
+
+// preferGamePunctuation moves fullwidth user punctuation onto the game face
+// that already draws it proportionally. A proportional user glyph is kept.
+// A character the game faces do not have stays with the user font.
+func preferGamePunctuation(sources []effectiveSource, game []*inventory.Face, user map[string]bool) []effectiveSource {
+	for _, cp := range latinProportionalPunctuation {
+		from := -1
+		for i := range sources {
+			if containsRune(sources[i].chars, cp) {
+				from = i
+				break
+			}
+		}
+		if from < 0 || !user[sources[from].face.Digest] || !fullwidthAdvance(sources[from].face, cp) {
+			continue
+		}
+		var dest *inventory.Face
+		for _, face := range game {
+			if _, ok := face.Chars[cp]; ok {
+				dest = face
+				break
+			}
+		}
+		if dest == nil {
+			continue
+		}
+		kept := make([]rune, 0, len(sources[from].chars)-1)
+		for _, c := range sources[from].chars {
+			if c != cp {
+				kept = append(kept, c)
+			}
+		}
+		sources[from].chars = kept
+		placed := false
+		for i := range sources {
+			if sources[i].face.Digest == dest.Digest {
+				sources[i].chars = append(sources[i].chars, cp)
+				sort.Slice(sources[i].chars, func(a, b int) bool { return sources[i].chars[a] < sources[i].chars[b] })
+				placed = true
+				break
+			}
+		}
+		if !placed {
+			sources = append(sources, effectiveSource{face: dest, chars: []rune{cp}})
+		}
+	}
+	out := make([]effectiveSource, 0, len(sources))
+	for _, source := range sources {
+		if len(source.chars) > 0 {
+			out = append(out, source)
+		}
+	}
+	return out
+}
+
+// applyUserSpaceToNBSP sets U+00A0's em advance to the user font's U+0020
+// advance. CJK fonts often give no-break space a full em; the game's Latin
+// and Cyrillic sheets use a space-width advance.
+func applyUserSpaceToNBSP(glyphs map[rune]atlas.Glyph, user *inventory.Face) {
+	glyph, ok := glyphs[0x00A0]
+	if !ok || user == nil || user.UnitsPerEm == 0 {
+		return
+	}
+	space, ok := user.Advances[' ']
+	if !ok {
+		return
+	}
+	glyph.Advance = float64(space) / float64(user.UnitsPerEm)
+	glyphs[0x00A0] = glyph
+}
+
 func archiveKeys(baked []*inventory.Resource, extra []uint32) ([]uint32, error) {
 	keys := make(map[uint32]bool)
 	for _, r := range baked {
@@ -115,8 +238,14 @@ func chineseUIKit(inv *inventory.Inventory) ([]uint32, error) {
 	return sortedKeys(keys), nil
 }
 
-func atlasExtraKeys(group string, chinese []uint32) []uint32 {
-	if group == "sc" || group == "tc" || group == "latin" {
+// atlasExtraKeys adds the Simplified/Traditional baked-key union to those two
+// groups, and to Latin/Cyrillic only when that group was selected. Japanese and
+// Korean keep their own baked keys: a Japanese atlas does not gain Traditional
+// characters. A runtime container still replaces only the slots whose face
+// group was selected, so an unselected slot in a shared fallback package stays
+// original.
+func atlasExtraKeys(group string, chinese []uint32, latinSelected bool) []uint32 {
+	if group == "sc" || group == "tc" || (group == "latin" && latinSelected) {
 		return append([]uint32(nil), chinese...)
 	}
 	return nil
@@ -211,10 +340,11 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 	for _, use := range s.atlasUses {
 		bakedByArchive[use.Archive] = append(bakedByArchive[use.Archive], use.Baked)
 	}
+	_, latinSelected := s.selected["latin"]
 	keysByArchive := make(map[string][]uint32, len(bakedByArchive))
 	for archive, baked := range bakedByArchive {
 		group, _ := inventory.AtlasGroup(archive)
-		keysByArchive[archive], err = archiveKeys(baked, atlasExtraKeys(group, chinese))
+		keysByArchive[archive], err = archiveKeys(baked, atlasExtraKeys(group, chinese, latinSelected))
 		if err != nil {
 			return err
 		}
@@ -238,6 +368,9 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		original = append(s.familyFallbacks(custom, int(use.Template.Weight)), original...)
 		keys := keysByArchive[use.Archive]
 		sources := effectiveSources(custom, original, keys)
+		if use.Group == "latin" {
+			sources = preferGamePunctuation(sources, gameFaces(original, custom, s.family), userFaces(custom, s.family))
+		}
 		for i := range sources {
 			if _, prepared := s.familyPixel[sources[i].face.Digest]; prepared {
 				// Family faces already went through custom preparation; preserve
@@ -253,7 +386,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, sources: sources})
 		}
 		useJobs[i] = j
-		extraKeys[i] = atlasExtraKeys(use.Group, chinese)
+		extraKeys[i] = atlasExtraKeys(use.Group, chinese, latinSelected)
 	}
 
 	s.report.Performance["unique_atlases"] = len(jobs)
@@ -312,8 +445,9 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 	for i, use := range s.atlasUses {
 		out := outputs[useJobs[i]]
 		result := out.result
+		applyUserSpaceToNBSP(result.Glyphs, s.styled[use.Template.Digest])
 		w, h := result.Image.Bounds().Dx(), result.Image.Bounds().Dy()
-		glyphs, err := atlas.ReplaceGlyphTable(use.Baked.Payload, w, h, result.Glyphs, extraKeys[i]...)
+		glyphs, err := atlas.ReplaceGlyphTableWithKerning(use.Baked.Payload, w, h, result.Glyphs, result.Kerning, extraKeys[i]...)
 		if err != nil {
 			return err
 		}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -68,6 +69,7 @@ func savedResource(t *testing.T, files map[string][]byte, archive string, id uin
 
 func TestCompleteBuildScopesSlotsCoverageAndAtlases(t *testing.T) {
 	inv, options := pipelineFixture(t)
+	options.Languages = []string{"sc", "latin"}
 	ops := &fakeOps{padRegistration: true}
 	generator := &fakeAtlas{}
 	report, err := build(context.Background(), inv, ops, options, nil, generator.generate)
@@ -77,8 +79,12 @@ func TestCompleteBuildScopesSlotsCoverageAndAtlases(t *testing.T) {
 	if !report.FullReplacement || report.KeepRuntimeFonts || !report.NoesisFamilyStylePreserved || !report.OfflineReadbackVerified || report.RuntimeVerified || report.Installed {
 		t.Fatalf("incorrect status report: %+v", report)
 	}
-	if report.ZIPSHA256 == "" || report.ZIPBytes == 0 || report.Output != options.OutputZIP {
-		t.Fatal("missing saved output identity")
+	wantOutput, err := filepath.Abs(options.OutputZIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.ZIPSHA256 == "" || report.ZIPBytes == 0 || report.Output != wantOutput {
+		t.Fatalf("missing saved output identity: hash=%q bytes=%d output=%q want=%q", report.ZIPSHA256, report.ZIPBytes, report.Output, wantOutput)
 	}
 	if len(report.Atlases) != 3 || len(generator.calls) != 2 {
 		t.Fatalf("atlas dedupe: %d uses/%d jobs", len(report.Atlases), len(generator.calls))
@@ -98,7 +104,7 @@ func TestCompleteBuildScopesSlotsCoverageAndAtlases(t *testing.T) {
 	if methods[500] != "authored_static" || methods[700] != "synthetic_emphasis" {
 		t.Fatalf("single-font rows: %v", methods)
 	}
-	files := zipContents(t, options.OutputZIP)
+	files := zipContents(t, report.Output)
 	for name := range files {
 		if strings.Contains(name, "c0b7644cc5c4aaa8") {
 			t.Fatal("unselected TC resources emitted")
@@ -205,6 +211,7 @@ func TestUniformAndNativeVariableWeightStrategies(t *testing.T) {
 	for _, mode := range []string{"uniform", "variable"} {
 		t.Run(mode, func(t *testing.T) {
 			inv, options := pipelineFixture(t)
+			options.Languages = []string{"sc", "latin"}
 			ops := &fakeOps{}
 			generator := &fakeAtlas{}
 			if mode == "uniform" {
