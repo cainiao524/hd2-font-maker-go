@@ -6,14 +6,14 @@ import (
 	"os"
 	"time"
 
+	"hd2font/native/internal/release"
+
 	"github.com/egoist/mygo/ui"
 	ot "github.com/go-text/typesetting/font/opentype"
 	"github.com/go-text/typesetting/font/opentype/tables"
 )
 
-const Version = "2.2.8-preview.5"
-
-var DisplayVersion = Version // the single executable has a distinct edition label
+const Version = release.Version
 
 func readFontAxes(path string) ([][]AxisInfo, error) {
 	f, err := os.Open(path)

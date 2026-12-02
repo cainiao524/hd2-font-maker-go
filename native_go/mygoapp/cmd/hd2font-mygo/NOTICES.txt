@@ -1,4 +1,4 @@
-HD2 Font Maker 2.2.8-single.1 | Third-party license notices
+HD2 Font Maker 2.2.8 | Third-party license notices
 
 HarfBuzz 14.6.0, Skia (skia-pathops 0.9.2 source), FreeType 2.13.3, msdf-atlas-gen 1.4, msdfgen 1.13, MyGo 0.9.1, Go, and the Go modules listed below. Portions of this software are copyright (c) The FreeType Project (www.freetype.org). All rights reserved. The GNU runtime libraries are distributed under GPLv3 with the GCC Runtime Library Exception.
 

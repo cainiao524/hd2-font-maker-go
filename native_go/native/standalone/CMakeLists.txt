@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 project(hd2standalone LANGUAGES C CXX)
+# Do not embed the builder's checkout path through C/C++ __FILE__ strings.
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  get_filename_component(hd2_root "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+  add_compile_options("-ffile-prefix-map=${hd2_root}=.")
+endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(tp "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party")

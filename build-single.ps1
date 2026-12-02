@@ -3,7 +3,9 @@ param([string]$Go, [string]$UcrtBin='C:\msys64\ucrt64\bin', [string]$WinRes, [in
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot; $native=Join-Path $root 'native_go'; $tp=Join-Path $native 'third_party';$build=Join-Path $native 'build';$dist=Join-Path $root 'dist'
 if (!(Test-Path -LiteralPath (Join-Path $UcrtBin 'g++.exe'))) {throw 'Install the MSYS2 UCRT64 GCC, CMake and Ninja tools for this source build.'}
-$env:Path="$UcrtBin;$env:Path";$env:CC= (Join-Path $UcrtBin 'gcc.exe');$env:CXX=(Join-Path $UcrtBin 'g++.exe');$env:CGO_ENABLED='1';$env:GOTOOLCHAIN='local';$env:GOPATH=Join-Path $root '.toolchains/gopath';$env:GOCACHE=Join-Path $root '.toolchains/gocache'
+$env:Path="$UcrtBin;$env:Path";$env:CC= (Join-Path $UcrtBin 'gcc.exe');$env:CXX=(Join-Path $UcrtBin 'g++.exe');$env:CGO_ENABLED='1';$env:GOTOOLCHAIN='local'
+if (!$env:GOPATH) { $env:GOPATH=Join-Path $root '.toolchains/gopath' }
+if (!$env:GOCACHE) { $env:GOCACHE=Join-Path $root '.toolchains/gocache' }
 if(!$Go){$Go=Join-Path $root '.toolchains/go1.27.4/go/bin/go.exe';if(!(Test-Path -LiteralPath $Go)){$Go=(Get-Command go.exe).Source}}
 if(!$WinRes){$WinRes=Join-Path $env:GOPATH 'bin/go-winres.exe';if(!(Test-Path -LiteralPath $WinRes)){$WinRes=(Get-Command go-winres.exe).Source}}
 New-Item -ItemType Directory -Force -Path $tp,$build,$dist | Out-Null
@@ -37,11 +39,24 @@ try {
     $text=[IO.File]::ReadAllText($src).Replace('uint32(fosForceFileSystem | fosPathMustExist)', 'uint32(0x02000000 | fosForceFileSystem | fosPathMustExist)').Replace('uint32(fosForceFileSystem | fosOverwritePrompt | fosPathMustExist)', 'uint32(0x02000000 | 0x00010000 | fosForceFileSystem | fosPathMustExist)');if(!(Test-Path -LiteralPath (Join-Path $localMygo 'go.mod'))){New-Item -ItemType Directory -Force -Path $localMygo|Out-Null;Get-ChildItem -LiteralPath $module -Force|ForEach-Object{Copy-Item -LiteralPath $_.FullName -Destination $localMygo -Recurse -Force}}
     $patched=Join-Path $localMygo 'internal/windows/dialog.go';(Get-Item -LiteralPath $patched).IsReadOnly=$false;[IO.File]::WriteAllText($patched,$text,$utf8)
     Copy-Item -LiteralPath 'go.mod' -Destination $modfile -Force;Copy-Item -LiteralPath 'go.sum' -Destination (Join-Path $build 'single-ui.sum') -Force
-    & $Go mod edit "-modfile=$modfile" "-replace=github.com/egoist/mygo=$localMygo" "-replace=hd2font/native=$native";if($LASTEXITCODE){throw 'Prepare isolated UI module failed'}
+    & $Go mod edit "-modfile=$modfile" '-replace=github.com/egoist/mygo=../build/mygo-single-v0.9.1';if($LASTEXITCODE){throw 'Prepare isolated UI module failed'}
     $a=$abuild.Replace('\','/');$h=$hbuild.Replace('\','/');$env:CGO_LDFLAGS="-static -Wl,--gc-sections -Wl,--start-group `"-L$a/lib`" `"-L$h`" `"-L$h/harfbuzz`" -lhdatlas -lhdgeom -lfreetype -lhd2harfbuzz -lharfbuzz-subset -lharfbuzz -lstdc++ -lwinpthread -Wl,--end-group"
-    if($Test){ & $Go test -tags singleexe "-modfile=$modfile" ./...;if($LASTEXITCODE){throw 'Single executable UI tests failed'};Push-Location $native;try{& $Go test -tags singleexe ./...;if($LASTEXITCODE){throw 'Single executable core tests failed'}}finally{Pop-Location} }
-    $out=Join-Path $dist 'HD2FontMaker-2.2.8-single.1.exe'
-    & $Go build -tags singleexe "-modfile=$modfile" -trimpath -buildvcs=false -ldflags '-s -w -H=windowsgui -linkmode=external -extldflags=-static -X hd2font/native/mygoapp.DisplayVersion=2.2.8-single.1' -o $out ./cmd/hd2font-mygo;if($LASTEXITCODE){throw 'Single executable link failed'}
-    & $WinRes patch --no-backup --in "$native/mygoapp/winres-single.json" $out;if($LASTEXITCODE){throw 'Executable resource version update failed'}
+    if ($Test) {
+        $env:HD2_NATIVE_PIPELINE_TEST='1'
+        & $Go test -count=1 -tags singleexe "-modfile=$modfile" ./...
+        if ($LASTEXITCODE) { throw 'Single executable UI tests failed' }
+        & $Go vet -tags singleexe "-modfile=$modfile" ./...
+        if ($LASTEXITCODE) { throw 'Single executable UI static checks failed' }
+        Push-Location $native
+        try {
+            & $Go test -count=1 -tags singleexe ./...
+            if ($LASTEXITCODE) { throw 'Single executable core tests failed' }
+            & $Go vet -tags singleexe ./...
+            if ($LASTEXITCODE) { throw 'Single executable core static checks failed' }
+        } finally { Pop-Location }
+    }
+    $out=Join-Path $dist 'HD2FontMaker.exe'
+    & $Go build -tags singleexe "-modfile=$modfile" -trimpath -buildvcs=false -ldflags '-s -w -H=windowsgui -linkmode=external -extldflags=-static' -o $out ./cmd/hd2font-mygo;if($LASTEXITCODE){throw 'Single executable link failed'}
+    & $WinRes patch --no-backup --in "$native/mygoapp/winres.json" $out;if($LASTEXITCODE){throw 'Executable resource version update failed'}
     Get-FileHash -LiteralPath $out
 } finally {Pop-Location}

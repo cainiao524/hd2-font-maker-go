@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 project(hd2harfbuzz LANGUAGES C CXX)
+# Do not embed the builder's checkout path through C/C++ __FILE__ strings.
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  get_filename_component(hd2_root "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+  add_compile_options("-ffile-prefix-map=${hd2_root}=.")
+endif()
 if(DEFINED HD_HB_INCLUDE_PREFIX)
   set(CMAKE_CL_SHOWINCLUDES_PREFIX "${HD_HB_INCLUDE_PREFIX}")
   set(CMAKE_C_CL_SHOWINCLUDES_PREFIX "${HD_HB_INCLUDE_PREFIX}")
