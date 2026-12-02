@@ -56,6 +56,12 @@ func migrateAtlasMode(s *Settings) {
 	default:
 		s.CompleteSC = false
 	}
+	// The "replace" mode of test3–test6 is gone; an unset mode means append.
+	for lang, mode := range s.AtlasModes {
+		if mode == "replace" {
+			delete(s.AtlasModes, lang)
+		}
+	}
 	if len(s.AtlasModes) == 0 {
 		s.AtlasModes = nil
 	}

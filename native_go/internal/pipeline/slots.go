@@ -156,14 +156,17 @@ func missingCyrillic(face *inventory.Face) []rune {
 	return missing
 }
 
+// atlasMode is append or complete. A saved "replace" from test3–test6 reads as
+// append, since every sheet now adds what its sources can draw.
 func (s *buildState) atlasMode(group string) string {
-	if mode := s.options.AtlasModes[group]; mode != "" {
+	switch mode := s.options.AtlasModes[group]; mode {
+	case "append", "complete":
 		return mode
 	}
 	if group == "sc" && s.options.CompleteSC {
 		return "complete"
 	}
-	return "replace"
+	return "append"
 }
 
 func (s *buildState) cjkExtraKeys(group string, have []uint32) []uint32 {
@@ -171,7 +174,7 @@ func (s *buildState) cjkExtraKeys(group string, have []uint32) []uint32 {
 		return nil
 	}
 	mode := s.atlasMode(group)
-	if mode == "replace" || s.base == nil {
+	if s.base == nil {
 		return nil
 	}
 	present := map[uint32]bool{}
@@ -261,14 +264,13 @@ func estimateModes(group string, original, custom int) []ModeSize {
 		name   string
 		glyphs int
 	}{
-		{"replace", original},
 		{"append", original + custom},
 		{"complete", original + custom},
 	}
 	if group == "sc" || group == "tc" || group == "jp" || group == "ko" {
 		full := len(coverage.ForLanguage(group))
-		if full > modes[2].glyphs {
-			modes[2].glyphs = full
+		if full > modes[1].glyphs {
+			modes[1].glyphs = full
 		}
 	}
 	out := make([]ModeSize, len(modes))

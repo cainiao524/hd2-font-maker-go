@@ -30,7 +30,7 @@ func TestAdvancedPanelsCollapsedAndOpen(t *testing.T) {
 		t.Fatal("slot details or mode buttons are visible while the panel is collapsed")
 	}
 	assertSummaryBesideHeader(t, tt.Texts(), "字重槽位", "5 项已自定义", "补字模式")
-	assertSummaryBesideHeader(t, tt.Texts(), "补字模式", "只替换", "表情字体")
+	assertSummaryBesideHeader(t, tt.Texts(), "补字模式", "追加", "表情字体")
 	reveal(t, tt, "字重槽位")
 	savePanelShot(t, tt, "gui-panels-collapsed.png")
 	a.settings.Languages = []string{"sc", "jp", "latin"}
@@ -133,6 +133,28 @@ func TestCompleteSCMigrationShowsTheSelectedMode(t *testing.T) {
 	again, err := LoadSettings(path)
 	if err != nil || !again.SlotKeep["latin.header"] || again.AtlasModes["sc"] == "complete" {
 		t.Fatalf("slot keep changed meaning: %+v %v", again, err)
+	}
+}
+
+func TestReplaceModeLoadsAsAppend(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"version":1,"ui_locale":"zh-CN","languages":["sc","tc"],"atlas_modes":{"sc":"replace","tc":"complete"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := loaded.AtlasModes["sc"]; ok || loaded.AtlasModes["tc"] != "complete" || loaded.CompleteSC {
+		t.Fatalf("replace was not dropped: %+v complete_sc=%v", loaded.AtlasModes, loaded.CompleteSC)
+	}
+	a := testApp(t, nil)
+	a.settings = loaded
+	if got := a.effectiveMode("sc"); got != "append" {
+		t.Fatalf("sc mode = %q, want append", got)
+	}
+	if got := a.effectiveMode("tc"); got != "complete" {
+		t.Fatalf("tc mode = %q, want complete", got)
 	}
 }
 

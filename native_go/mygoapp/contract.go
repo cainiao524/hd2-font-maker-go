@@ -89,7 +89,7 @@ type BuildRequest struct {
 	// uses only GB2312; empty uses 通用规范汉字表 plus GB2312.
 	CompleteSC bool   `json:"complete_sc,omitempty"`
 	SCCoverage string `json:"sc_coverage,omitempty"`
-	// AtlasModes is replace, append, or complete for sc, tc, jp, and ko.
+	// AtlasModes is append or complete for sc, tc, jp, and ko. Empty means append.
 	AtlasModes map[string]string `json:"atlas_modes,omitempty"`
 	// SlotKeep marks language.role slots that stay on the original font.
 	SlotKeep map[string]bool `json:"slot_keep,omitempty"`

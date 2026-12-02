@@ -33,6 +33,7 @@ func TestNativeSyntheticBuild(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			inv, options := pipelineFixture(t)
+			widenTextures(inv, 256)
 			options.Languages = []string{"sc", "latin"}
 			options.BinDir = bin
 			options.ProcessOutlines = outlines
@@ -64,6 +65,7 @@ func TestNativeFamilyAtlasUsesSiblingGlyphs(t *testing.T) {
 	for _, outlines := range []bool{false, true} {
 		t.Run(fmt.Sprintf("outlines=%v", outlines), func(t *testing.T) {
 			inv, _ := pipelineFixture(t)
+			widenTextures(inv, 256)
 			opts := familyFixture(t)
 			// Only the Bold sibling draws U+570B. Its authored advance (0.75 em)
 			// differs from the original game's 0.5 em, so source errors are visible.
@@ -95,6 +97,7 @@ func TestNativeFamilyAtlasUsesSiblingGlyphs(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer processor.Close()
+			familySheets := 0
 			generate := func(ctx context.Context, sources []atlas.Source, options atlas.Options) (*atlas.Result, error) {
 				for _, source := range sources {
 					if slices.Contains(source.Charset, rune(0x570b)) && !source.Custom {
@@ -105,6 +108,11 @@ func TestNativeFamilyAtlasUsesSiblingGlyphs(t *testing.T) {
 				if err != nil {
 					return nil, err
 				}
+				// Only the Traditional sheet bakes U+570B; no union copies it elsewhere.
+				if !slices.Contains(options.Keys, rune(0x570b)) {
+					return result, nil
+				}
+				familySheets++
 				glyph, ok := result.Glyphs[0x570b]
 				if !ok || math.Abs(glyph.Advance-0.75) > 1e-6 {
 					return nil, fmt.Errorf("U+570B used game fallback instead of family Bold: advance=%g sources=%+v", glyph.Advance, result.Report.Sources)
@@ -114,6 +122,9 @@ func TestNativeFamilyAtlasUsesSiblingGlyphs(t *testing.T) {
 			report, err := build(context.Background(), inv, &nativeOps{Processor: processor}, opts, nil, generate)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if familySheets == 0 {
+				t.Fatal("no atlas baked U+570B from the family Bold")
 			}
 			if !report.OfflineReadbackVerified || len(report.Atlases) != 3 {
 				t.Fatalf("family output did not verify the Latin and Chinese atlases: verified=%v atlases=%d", report.OfflineReadbackVerified, len(report.Atlases))
@@ -148,6 +159,7 @@ func TestNativeFamilyBuild(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			inv, _ := pipelineFixture(t)
+			widenTextures(inv, 256)
 			opts := familyFixture(t)
 			opts.BinDir, opts.ProcessOutlines = bin, outlines
 			opts.AtlasExecutable = filepath.Join(bin, "../../vendor/msdf-atlas-gen/msdf-atlas-gen.exe")

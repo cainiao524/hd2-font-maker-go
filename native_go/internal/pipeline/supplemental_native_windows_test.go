@@ -22,6 +22,7 @@ var supplementalSourceCharacters = []rune{'Z', 0x03a9, 0x0416, 0x636e, 0x4e2d, 0
 
 func TestV13ScopeNeverSelectsAuxiliaryGroups(t *testing.T) {
 	inv, options := v13ScopeFixture(t)
+	widenTextures(inv, 256)
 	options.Languages = []string{"latin", "sc", "tc", "jp", "ko"}
 	generator := &fakeAtlas{}
 	report, err := build(context.Background(), inv, &fakeOps{}, options, nil, generator.generate)
@@ -93,6 +94,7 @@ func TestNativeV13GlyphPathScopeAndLayout(t *testing.T) {
 		t.Fatalf("fixture source does not shape AV ligature/kern: %v", err)
 	}
 	inv, options := v13ScopeFixture(t)
+	widenTextures(inv, 256)
 	if err = os.WriteFile(options.FontPath, source, 0600); err != nil {
 		t.Fatal(err)
 	}

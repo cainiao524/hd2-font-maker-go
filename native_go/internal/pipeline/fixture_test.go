@@ -163,6 +163,18 @@ func textureFixture() []byte {
 	return p
 }
 
+// widenTextures sets every fixture sheet to width×width. New sheets keep the
+// original width exactly, so tests that run the real msdf-atlas-gen need a
+// width real glyphs fit in, as the shipping 512–2048 px sheets have.
+func widenTextures(inv *inventory.Inventory, width int) {
+	for _, r := range inv.Resources {
+		if r.Kind == "texture" && len(r.Payload) >= 212 {
+			binary.LittleEndian.PutUint32(r.Payload[204:], uint32(width))
+			binary.LittleEndian.PutUint32(r.Payload[208:], uint32(width))
+		}
+	}
+}
+
 func pipelineFixture(t *testing.T) (*inventory.Inventory, Options) {
 	t.Helper()
 	latin := faceFixture(t, "Noto Sans Synthetic Bold", 700, '?', 'A', 'B', 'Z')

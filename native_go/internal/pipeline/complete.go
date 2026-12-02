@@ -20,16 +20,14 @@ const (
 	scRegularTable = 0xfbb35bee675f2295
 )
 
-func lockedAtlasSize(archive string, payload []byte) (width, height int, lock bool) {
-	width, height, ok := atlas.TextureSize(payload)
+// originalAtlasSize is the shipping sheet's own width and height. The new sheet
+// keeps that width exactly and only grows taller.
+func originalAtlasSize(tex *inventory.Resource) (width, height int, err error) {
+	width, height, ok := atlas.TextureSize(tex.Payload)
 	if !ok {
-		return 0, 0, false
+		return 0, 0, fmt.Errorf("atlas texture %016x has no readable size", tex.Entry.NameID)
 	}
-	want, known := atlas.OriginalWidth(archive)
-	if !known || width != want {
-		return 0, 0, false
-	}
-	return width, height, true
+	return width, height, nil
 }
 
 func mergeKeyList(keys, extra []uint32) []uint32 {

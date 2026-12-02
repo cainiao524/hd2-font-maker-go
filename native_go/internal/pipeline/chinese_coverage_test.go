@@ -236,33 +236,29 @@ func TestV13AtlasKeysAndSourcesFollowReference(t *testing.T) {
 	if report.Version != "2.2.7-test6" || report.EngineProfile != "python-1.3.7-parity-v1" {
 		t.Fatalf("wrong 1.3 product profile: %s / %s", report.Version, report.EngineProfile)
 	}
-	chinese, err := chineseUIKit(inv)
+	files := zipContents(t, options.OutputZIP)
+	customFace, err := inventory.InspectFace(mustReadFile(t, options.FontPath))
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := zipContents(t, options.OutputZIP)
-	expectations := map[string]struct {
-		group string
-		extra bool
-	}{
-		"41c8eff8188e4862": {"latin", true},
-		"09caa46bc556e38f": {"sc", true},
-		"c0b7644cc5c4aaa8": {"tc", true},
-		"f7b9c03fff72ffd3": {"jp", false},
-		"9212d7034dc5d55a": {"ko", false},
+	customChars := customFace.Chars
+	// Every sheet keeps its own baked keys: no Simplified/Traditional union is
+	// copied into Latin or between languages.
+	expectations := map[string]string{
+		"41c8eff8188e4862": "latin",
+		"09caa46bc556e38f": "sc",
+		"c0b7644cc5c4aaa8": "tc",
+		"f7b9c03fff72ffd3": "jp",
+		"9212d7034dc5d55a": "ko",
 	}
-	for archive, expectation := range expectations {
+	for archive, group := range expectations {
 		var baked []*inventory.Resource
 		for _, r := range inv.Resources {
 			if r.Archive == archive && r.Kind == "font" {
 				baked = append(baked, r)
 			}
 		}
-		var extra []uint32
-		if expectation.extra {
-			extra = chinese
-		}
-		want, err := archiveKeys(baked, extra)
+		want, err := archiveKeys(baked, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -271,17 +267,25 @@ func TestV13AtlasKeysAndSourcesFollowReference(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(got, want) {
-			t.Errorf("%s keys = %U, want %U", expectation.group, got, want)
+		// Append mode adds only characters the custom font draws; Latin adds none.
+		for _, cp := range want {
+			if !slices.Contains(got, cp) {
+				t.Errorf("%s lost baked key U+%04X", group, cp)
+			}
 		}
-		if expectation.group == "jp" && (slices.Contains(got, uint32(0x4e2d)) || slices.Contains(got, uint32(0x570b))) {
-			t.Error("JP atlas received the Chinese UI union")
+		for _, cp := range got {
+			if slices.Contains(want, cp) {
+				continue
+			}
+			if _, custom := customChars[rune(cp)]; group == "latin" || !custom {
+				t.Errorf("%s keys = %U gained U+%04X, want %U plus custom characters", group, got, cp, want)
+			}
 		}
-		if expectation.group == "ko" && (slices.Contains(got, uint32(0x4e2d)) || slices.Contains(got, uint32(0x570b))) {
-			t.Error("KO atlas received the Chinese UI union")
+		if group != "tc" && slices.Contains(got, uint32(0x570b)) {
+			t.Errorf("%s atlas received the Traditional UI key U+570B", group)
 		}
 	}
-	for _, cp := range []uint32{0x4e8c, 0x1f600, 0x3400, 0x20000} {
+	for _, cp := range []uint32{0x3400, 0x20000} {
 		for archive := range expectations {
 			_, payload, _, _ := savedResource(t, files, archive, 5)
 			keys, err := atlas.GlyphKeys(payload)
@@ -294,62 +298,44 @@ func TestV13AtlasKeysAndSourcesFollowReference(t *testing.T) {
 		}
 	}
 
-	// SC keys must resolve U+4E2D from the styled custom face and U+570B from
-	// the original TC companion. No source may claim a key twice.
-	scKeys := func() []uint32 {
-		_, payload, _, _ := savedResource(t, files, "09caa46bc556e38f", 5)
-		keys, _ := atlas.GlyphKeys(payload)
-		return keys
-	}()
-	scRunes := make([]rune, len(scKeys))
-	for i, cp := range scKeys {
-		scRunes[i] = rune(cp)
-	}
+	// Each Chinese sheet puts the styled custom face first and fills its own
+	// baked keys from that language's original: U+4E09 from Ying Hei in SC,
+	// U+570B and U+5708 from MJNgai in TC. No source may claim a key twice.
 	matched := map[string]bool{}
-	for callIndex, sources := range generator.calls {
-		if !slices.Equal(generator.keys[callIndex], scRunes) {
+	for _, sources := range generator.calls {
+		if len(sources) < 2 || !sources[0].Custom {
 			continue
 		}
-		seen := make(map[rune]bool)
-		if len(sources) == 0 || !sources[0].Custom {
-			t.Fatal("SC atlas did not put the styled custom face first")
-		}
+		owner := map[rune]string{}
 		for _, source := range sources {
 			for _, cp := range source.Charset {
-				if seen[cp] {
+				if _, dup := owner[cp]; dup {
 					t.Errorf("duplicate atlas source owner for U+%04X", cp)
 				}
-				seen[cp] = true
+				owner[cp] = source.Name
 				if cp == 0x4e2d && !source.Custom {
-					t.Error("SC original shadowed the custom U+4E2D glyph")
-				}
-				if cp == 0x570b && source.Custom {
-					t.Error("TC original U+570B was reported as a custom glyph")
+					t.Error("an original shadowed the custom U+4E2D glyph")
 				}
 			}
 		}
-		if !seen[0x570b] || !seen[0x5708] {
-			t.Fatal("SC atlas did not request the TC original for U+570B")
-		}
-		if len(sources) < 3 {
-			t.Fatalf("SC/TC atlas sources = %v, want custom plus both Chinese fallbacks", sources)
-		}
-		if strings.Contains(sources[1].Name, "Ying Hei") {
-			if !slices.Contains(sources[1].Charset, rune(0x4e09)) || !slices.Contains(sources[2].Charset, rune(0x570b)) || !slices.Contains(sources[2].Charset, rune(0x5708)) {
-				t.Fatalf("SC weighted fallback order = %v, want custom, SC, TC", sources)
+		switch {
+		case strings.Contains(sources[1].Name, "Ying Hei"):
+			if !strings.Contains(owner[0x4e09], "Ying Hei") {
+				t.Fatalf("SC sources = %v, want Ying Hei for U+4E09", sources)
+			}
+			if _, ok := owner[0x570b]; ok {
+				t.Fatalf("SC sheet requested the TC-only U+570B: %v", sources)
 			}
 			matched["sc"] = true
-		} else if strings.Contains(sources[1].Name, "MJNgai") {
-			if !slices.Contains(sources[1].Charset, rune(0x570b)) || !slices.Contains(sources[1].Charset, rune(0x5708)) || !slices.Contains(sources[2].Charset, rune(0x4e09)) {
-				t.Fatalf("TC weighted fallback order = %v, want custom, TC, SC", sources)
+		case strings.Contains(sources[1].Name, "MJNgai"):
+			if !strings.Contains(owner[0x570b], "MJNgai") || !strings.Contains(owner[0x5708], "MJNgai") {
+				t.Fatalf("TC sources = %v, want MJNgai for U+570B and U+5708", sources)
 			}
 			matched["tc"] = true
-		} else {
-			t.Fatalf("unexpected Chinese atlas source order: %v", sources)
 		}
 	}
 	if !matched["sc"] || !matched["tc"] {
-		t.Fatalf("exact reference Chinese atlas calls missing: %v", matched)
+		t.Fatalf("Chinese atlas calls missing: %v", matched)
 	}
 }
 

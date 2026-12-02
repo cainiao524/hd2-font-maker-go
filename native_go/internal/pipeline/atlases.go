@@ -226,40 +226,6 @@ func archiveKeys(baked []*inventory.Resource, extra []uint32) ([]uint32, error) 
 	return sortedKeys(keys), nil
 }
 
-func chineseUIKit(inv *inventory.Inventory) ([]uint32, error) {
-	keys := make(map[uint32]bool)
-	for _, r := range inv.Resources {
-		if r.Kind != "font" {
-			continue
-		}
-		group, known := inventory.AtlasGroup(r.Archive)
-		if !known || (group != "sc" && group != "tc") {
-			continue
-		}
-		row, err := atlas.GlyphKeys(r.Payload)
-		if err != nil {
-			return nil, err
-		}
-		for _, cp := range row {
-			keys[cp] = true
-		}
-	}
-	return sortedKeys(keys), nil
-}
-
-// atlasExtraKeys adds the Simplified/Traditional baked-key union to those two
-// groups, and to Latin/Cyrillic only when that group was selected. Japanese and
-// Korean keep their own baked keys: a Japanese atlas does not gain Traditional
-// characters. A runtime container still replaces only the slots whose face
-// group was selected, so an unselected slot in a shared fallback package stays
-// original.
-func atlasExtraKeys(group string, chinese []uint32, latinSelected bool) []uint32 {
-	if group == "sc" || group == "tc" || (group == "latin" && latinSelected) {
-		return append([]uint32(nil), chinese...)
-	}
-	return nil
-}
-
 func atlasOriginals(inv *inventory.Inventory, archive, group string, withChinese bool) []*inventory.Face {
 	seen := make(map[string]bool)
 	var original []*inventory.Face
@@ -339,24 +305,20 @@ func (s *buildState) prepareAtlasSources(job atlasJob) ([]atlas.Source, error) {
 }
 
 func (s *buildState) atlases(generate atlasGenerator) error {
-	chinese, err := chineseUIKit(s.inv)
-	if err != nil {
-		return err
-	}
-	s.report.MixedChineseUICharacters = len(chinese)
-
+	var err error
+	// Each sheet starts from its own baked keys. Characters of another language
+	// are not copied in, so the game's own fallback still finds them.
 	bakedByArchive := make(map[string][]*inventory.Resource)
 	for _, use := range s.atlasUses {
 		bakedByArchive[use.Archive] = append(bakedByArchive[use.Archive], use.Baked)
 	}
-	_, latinSelected := s.selected["latin"]
 	keysByArchive := make(map[string][]uint32, len(bakedByArchive))
 	for archive, baked := range bakedByArchive {
-		group, _ := inventory.AtlasGroup(archive)
-		keysByArchive[archive], err = archiveKeys(baked, atlasExtraKeys(group, chinese, latinSelected))
+		keys, err := archiveKeys(baked, nil)
 		if err != nil {
 			return err
 		}
+		keysByArchive[archive] = keys
 	}
 	if s.options.CompleteSC {
 		extra := make([]uint32, 0, 9000)
@@ -390,7 +352,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		if custom == nil {
 			return fmt.Errorf("missing styled atlas template %q", use.Template.Name)
 		}
-		withChinese := use.Group == "sc" || use.Group == "tc" || use.Group == "latin"
+		withChinese := use.Group == "sc" || use.Group == "tc"
 		original := atlasOriginals(s.inv, use.Archive, use.Group, withChinese)
 		sort.SliceStable(original, func(a, b int) bool {
 			return distance(int(original[a].Weight), int(use.Template.Weight)) < distance(int(original[b].Weight), int(use.Template.Weight))
@@ -412,16 +374,16 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 				sources[i].custom = true
 			}
 		}
-		width, height, lock := lockedAtlasSize(use.Archive, use.Texture.Payload)
-		if !lock {
-			width, height = 0, 0
+		width, height, err := originalAtlasSize(use.Texture)
+		if err != nil {
+			return err
 		}
 		id := atlasJobID(custom, keys, sources) + fmt.Sprintf("|%d|%d", width, height)
 		j, ok := jobIDs[id]
 		if !ok {
 			j = len(jobs)
 			jobIDs[id] = j
-			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, sources: sources, width: width, height: height, bold: boldTable(use.Baked.Entry.NameID) && s.atlasMode(use.Group) != "replace", original: levelZero(use.Texture)})
+			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, sources: sources, width: width, height: height, bold: boldTable(use.Baked.Entry.NameID), original: levelZero(use.Texture)})
 		}
 		useJobs[i] = j
 		bakedKeys, err := atlas.GlyphKeys(use.Baked.Payload)

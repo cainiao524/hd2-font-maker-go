@@ -29,6 +29,7 @@ func TestNativeV13AtlasSourcePrecedence(t *testing.T) {
 	defer processor.Close()
 
 	inv, options := v13ScopeFixture(t)
+	widenTextures(inv, 256)
 	source, err := syntheticFont("Synthetic Pixel", 400, 1000, []rune{'?', 'A', 0x4e2d, 0x4e8c, 0x1f600})
 	if err != nil {
 		t.Fatal(err)

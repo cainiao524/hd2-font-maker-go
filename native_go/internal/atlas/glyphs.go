@@ -88,8 +88,10 @@ type Kerning struct {
 }
 
 // ReplaceGlyphTable merges extra keys, rescales the original line metrics, and
-// writes sorted keys and 28-byte metrics with no kerning. Missing keys (including
-// sentinel zero) use U+25A1 if present, otherwise '?', matching atlas.py.
+// writes sorted keys and 28-byte metrics with no kerning. A key with no new
+// glyph is left out, so the game falls back for it instead of drawing '?'; a
+// key the original table stored with no ink (a space or control) keeps its
+// advance. U+25A1, otherwise '?', is the header's default glyph.
 func ReplaceGlyphTable(original []byte, width, height int, glyphs map[rune]Glyph, extraKeys ...uint32) ([]byte, error) {
 	return ReplaceGlyphTableWithKerning(original, width, height, glyphs, nil, extraKeys...)
 }
@@ -138,9 +140,19 @@ func ReplaceGlyphTableWithKerning(original []byte, width, height int, glyphs map
 	if err != nil {
 		return nil, err
 	}
+	oldSize, oldHeight, oldBase := readFloat(original, 8), readFloat(original, 12), readFloat(original, 16)
+	if oldSize <= 0 || math.IsNaN(oldSize) || math.IsInf(oldSize, 0) {
+		return nil, fmt.Errorf("invalid original glyph size")
+	}
+	ratio := EmSize / oldSize
+	blank := blankRows(original, keys, ratio)
 	keys = append(keys, extraKeys...)
 	slices.Sort(keys)
 	keys = slices.Compact(keys)
+	keys = slices.DeleteFunc(keys, func(cp uint32) bool {
+		_, kept := blank[cp]
+		return !kept && !hasGlyph(glyphs, cp)
+	})
 	if uint64(len(keys)) > (math.MaxUint32-GlyphHeaderSize)/32 {
 		return nil, fmt.Errorf("glyph table is too large")
 	}
@@ -155,11 +167,6 @@ func ReplaceGlyphTableWithKerning(original []byte, width, height int, glyphs map
 	}
 	out := make([]byte, kernStart+12*len(written))
 	copy(out, original[:GlyphHeaderSize])
-	oldSize, oldHeight, oldBase := readFloat(original, 8), readFloat(original, 12), readFloat(original, 16)
-	if oldSize <= 0 || math.IsNaN(oldSize) || math.IsInf(oldSize, 0) {
-		return nil, fmt.Errorf("invalid original glyph size")
-	}
-	ratio := EmSize / oldSize
 	for i, v := range []float64{EmSize, oldHeight * ratio, oldBase * ratio, 1 / float64(width), 1 / float64(height)} {
 		if math.IsNaN(v) || math.IsInf(v, 0) || math.Abs(v) > math.MaxFloat32 {
 			return nil, fmt.Errorf("invalid original line metrics")
@@ -173,13 +180,11 @@ func ReplaceGlyphTableWithKerning(original []byte, width, height int, glyphs map
 	}
 	for i, cp := range keys {
 		binary.LittleEndian.PutUint32(out[GlyphHeaderSize+4*i:], cp)
-		m := defaultMetrics
-		if cp <= math.MaxInt32 {
-			if g, found := glyphs[rune(cp)]; found {
-				m, err = Metrics(g)
-				if err != nil {
-					return nil, err
-				}
+		m := blank[cp]
+		if hasGlyph(glyphs, cp) {
+			m, err = Metrics(glyphs[rune(cp)])
+			if err != nil {
+				return nil, err
 			}
 		}
 		putMetrics(out, GlyphHeaderSize+4*len(keys)+28*i, m)
@@ -225,6 +230,32 @@ func bakeKerning(kerns []Kerning, present map[uint32]bool) []bakedKern {
 	out := make([]bakedKern, len(order))
 	for i, id := range order {
 		out[i] = bakedKern{id.left, id.right, chosen[id]}
+	}
+	return out
+}
+
+func hasGlyph(glyphs map[rune]Glyph, cp uint32) bool {
+	if cp > math.MaxInt32 {
+		return false
+	}
+	_, ok := glyphs[rune(cp)]
+	return ok
+}
+
+// blankRows returns the original rows that draw nothing (zero-size atlas
+// bounds), as advance-only metrics rescaled to the new em size.
+func blankRows(original []byte, keys []uint32, ratio float64) map[uint32][7]float64 {
+	out := map[uint32][7]float64{}
+	base := GlyphHeaderSize + 4*len(keys)
+	for i, cp := range keys {
+		off := base + 28*i
+		if off+28 > len(original) {
+			break
+		}
+		if readFloat(original, off+8) != 0 || readFloat(original, off+12) != 0 {
+			continue
+		}
+		out[cp] = [7]float64{6: readFloat(original, off+24) * ratio}
 	}
 	return out
 }

@@ -33,7 +33,7 @@ func languageSlots(lang string) []slotRow {
 	}
 }
 
-var atlasModeOrder = []string{"replace", "append", "complete"}
+var atlasModeOrder = []string{"append", "complete"}
 
 func (a *application) effectiveMode(lang string) string {
 	mode := ""
@@ -43,8 +43,9 @@ func (a *application) effectiveMode(lang string) string {
 	if mode == "" && lang == "sc" && a.settings.CompleteSC {
 		mode = "complete"
 	}
-	if mode == "" {
-		return "replace"
+	// A "replace" saved by test3–test6 builds as append.
+	if mode != "complete" {
+		return "append"
 	}
 	return mode
 }
@@ -130,12 +131,9 @@ func (a *application) modeSummary() string {
 	}
 	n := 0
 	for _, mode := range modes {
-		if mode != "replace" {
+		if mode == "complete" {
 			n++
 		}
-	}
-	if n == 0 {
-		return a.t("mode.short.replace")
 	}
 	return a.t("adv.summary.custom", "count", itoa(n))
 }
@@ -167,7 +165,7 @@ func (a *application) modeButtons(c *ui.Context, lang string) {
 		a.settings.CompleteSC = true
 	}
 	choice := a.modePtr(lang)
-	labels := []string{a.t("mode.short.replace"), a.t("mode.short.append"), a.t("mode.short.complete")}
+	labels := []string{a.t("mode.short.append"), a.t("mode.short.complete")}
 	parts := ui.SegmentedBase(c.Key("mode-"+lang), choice, len(labels))
 	parts.Track.FillWidth().MinHeight(44).Gap(6).Padding(0).Label(a.t("group."+lang) + " " + a.t("adv.modes")).Disabled(a.busy).Children(func() {
 		for i, label := range labels {

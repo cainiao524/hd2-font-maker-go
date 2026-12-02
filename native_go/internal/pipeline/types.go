@@ -46,8 +46,8 @@ type Options struct {
 	// Ying Hei. With a custom font the whole SC sheet is redrawn from it.
 	CompleteSC bool
 	SCCoverage string
-	// AtlasModes is replace, append, or complete per CJK language.
-	// Empty means replace, unless CompleteSC is set, which means complete for sc.
+	// AtlasModes is append or complete per CJK language. Empty or an older
+	// "replace" means append, unless CompleteSC is set, which means complete for sc.
 	AtlasModes map[string]string
 	// SlotKeep forces a slot back to the original font. The id is
 	// language.role, such as sc.bold or ru.header.
@@ -214,7 +214,6 @@ type Report struct {
 	StyleAdaptation            []StyleReport         `json:"style_adaptation"`
 	FontReadback               []FontVerification    `json:"font_readback"`
 	LosslessCompression        map[string]any        `json:"lossless_compression"`
-	MixedChineseUICharacters   int                   `json:"mixed_chinese_ui_characters"`
 	Performance                map[string]any        `json:"performance"`
 	Files                      map[string]FileReport `json:"files"`
 	RuntimeVerified            bool                  `json:"runtime_verified"`

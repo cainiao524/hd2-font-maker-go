@@ -115,22 +115,6 @@ func TestSCCustomFontRepaintsAtlas(t *testing.T) {
 	}
 }
 
-func TestAtlasExtraKeysRequireLatinSelection(t *testing.T) {
-	chinese := []uint32{0x4e2d, 0x570b}
-	if got := atlasExtraKeys("latin", chinese, false); len(got) != 0 {
-		t.Fatalf("unselected Latin received Chinese keys %v", got)
-	}
-	if got := atlasExtraKeys("jp", chinese, true); len(got) != 0 {
-		t.Fatalf("Japanese received Chinese keys %v", got)
-	}
-	if got := atlasExtraKeys("sc", chinese, false); len(got) != 2 || got[0] != 0x4e2d {
-		t.Fatalf("SC keys = %v", got)
-	}
-	if got := atlasExtraKeys("latin", chinese, true); len(got) != 2 {
-		t.Fatalf("selected Latin keys = %v", got)
-	}
-}
-
 func TestFullwidthPunctuationUsesGameGlyph(t *testing.T) {
 	custom := &inventory.Face{
 		Name: "CJK User", Digest: "custom", UnitsPerEm: 1000,

@@ -40,7 +40,7 @@ func run(ctx context.Context, args []string, output, progress io.Writer) error {
 	flags.StringVar(&axisValues, "axes", "", "variation coordinates, e.g. wght=400,opsz=16")
 	var atlasMode string
 	flags.StringVar(&languages, "languages", "sc", "comma-separated UI languages: sc,tc,latin,ru,jp,ko")
-	flags.StringVar(&atlasMode, "atlas-mode", "replace", "CJK atlas mode: replace, append, or complete")
+	flags.StringVar(&atlasMode, "atlas-mode", "append", "CJK atlas mode: append or complete")
 	flags.Func("lang-font", "language font, e.g. sc=/path/font.ttf (repeatable)", func(value string) error {
 		lang, path, ok := strings.Cut(value, "=")
 		lang = strings.TrimSpace(lang)
@@ -95,9 +95,9 @@ func run(ctx context.Context, args []string, output, progress io.Writer) error {
 		return err
 	}
 	switch atlasMode {
-	case "replace", "append", "complete":
+	case "append", "complete":
 	default:
-		return fmt.Errorf("--atlas-mode must be replace, append, or complete")
+		return fmt.Errorf("--atlas-mode must be append or complete")
 	}
 	options.AtlasModes = map[string]string{"sc": atlasMode, "tc": atlasMode, "jp": atlasMode, "ko": atlasMode}
 	options.StripEmptyGlyphs = strip

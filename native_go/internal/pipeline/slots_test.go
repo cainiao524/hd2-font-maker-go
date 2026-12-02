@@ -68,6 +68,7 @@ func TestCJKAtlasModes(t *testing.T) {
 	if len(coverage.ForLanguage("sc")) < 8000 {
 		t.Fatalf("SC completion set = %d", len(coverage.ForLanguage("sc")))
 	}
+	// "replace" is a setting saved by test3–test6; it now builds as append.
 	for _, mode := range []string{"replace", "append", "complete"} {
 		t.Run(mode, func(t *testing.T) {
 			inv, options := pipelineFixture(t)
@@ -94,16 +95,13 @@ func TestCJKAtlasModes(t *testing.T) {
 			if !set[0x4e2d] {
 				t.Fatal("replace target U+4E2D missing")
 			}
-			if mode == "replace" && (set[0x4e8c] || set[0x4e09]) {
-				t.Fatal("replace mode added a character the original table did not have")
-			}
-			if mode != "replace" && !set[0x4e8c] {
+			if !set[0x4e8c] {
 				t.Fatal(mode, "did not append the custom font's extra character")
 			}
 			if mode == "complete" && !set[0x4e09] {
 				t.Fatal("complete mode missed U+4E09 from the original face")
 			}
-			if mode == "append" && set[0x4e09] {
+			if mode != "complete" && set[0x4e09] {
 				t.Fatal("append mode pulled a character only the completion set would add")
 			}
 		})
