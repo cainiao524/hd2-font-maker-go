@@ -49,9 +49,10 @@ Run HD2FontMaker.exe and keep the DLLs, vendor folder and license notices beside
 No Python, Go or WebView installation is required to run this application.
 
 Select the game folder, import your font, choose resource groups and output a ZIP.
-Select several font files with Ctrl/Shift or drop them together to match same-family weights.
-Only selected files are imported; internal TTC/OTC faces also match automatically.
-Selections survive restart. Selecting one file clears the previous batch.
+Select several font files with Ctrl/Shift, drop them together, or add them one at a time.
+Assign imported files or TTC/OTC faces to regular (400), medium (500) and bold (700).
+Each row can adapt its source weight or use it as drawn. Language slots inherit those assignments.
+Selections survive restart. Use Replace selection to start a new batch.
 Neighboring files are never scanned; legacy directory-discovered sources are removed.
 Weight matching and outline processing are separate options.
 Install the generated font ZIP with your mod manager. The tool does not install it.

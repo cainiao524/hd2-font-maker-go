@@ -4,9 +4,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"hd2font/native/internal/inventory"
 	"hd2font/native/internal/pipeline"
 )
 
@@ -203,7 +203,7 @@ func (a *application) advancedPanels(c *ui.Context) {
 			shown = true
 			ui.Text(c, a.t("group."+lang)).FontSize(13).FontWeight(700)
 			a.languageFontRow(c, lang)
-			if !a.settings.MatchWeights {
+			if !a.settings.MatchWeights && len(a.members()) <= 1 {
 				muted(c, a.t("slot.sameface"), 12)
 			}
 			for _, row := range languageSlots(lang) {
@@ -311,25 +311,48 @@ func (a *application) slotSourceLabel(id string) string {
 	if a.slotIsKeep(id) {
 		return a.t("slot.keep")
 	}
+	if !own && len(a.members()) > 1 {
+		tier, member, _ := pipeline.SlotChoice(a.settings.SlotBind, a.settings.SlotKeep, id, 0)
+		if member >= 0 {
+			index := 0
+			if member < len(a.members())-1 {
+				index = member + 1
+			}
+			return a.members()[index].Name + " · " + a.t("weight.original")
+		}
+		if lang == "ko" && a.settings.SlotBind[id] == "" {
+			return a.t("weight.auto") + " · " + a.t("weight.toggle")
+		}
+		for _, row := range a.weightRows() {
+			if row.Target == tier {
+				return a.tierName(tier) + " · " + row.Source + " · " + row.Badge
+			}
+		}
+	}
 	if !a.settings.MatchWeights {
 		if own {
-			return a.t("slot.use_lang")
+			return a.t("slot.use_lang") + " · " + filepath.Base(a.langPath(lang))
 		}
 		return a.t("slot.use")
 	}
 	tier := a.slotTier(id)
 	if own {
-		return a.t("slot.fromlang", "tier", a.tierName(tier))
+		return a.t("slot.fromlang", "tier", a.tierName(tier)) + " · " + filepath.Base(a.langPath(lang))
 	}
-	anchor := inventory.SingleFontAnchor(a.settings.Font.SingleFontWeight)
-	switch {
-	case tier > anchor:
-		return a.t("slot.synthbold", "tier", strconv.Itoa(tier))
-	case tier < anchor:
-		return a.t("slot.synththin", "tier", strconv.Itoa(tier))
-	default:
-		return a.t("slot.authored", "tier", a.tierName(tier))
+	for _, row := range a.weightRows() {
+		if row.Target != tier {
+			continue
+		}
+		switch row.Kind {
+		case "synthetic":
+			return a.t("slot.synthbold", "tier", strconv.Itoa(tier))
+		case "reduction":
+			return a.t("slot.synththin", "tier", strconv.Itoa(tier))
+		case "variable":
+			return a.tierName(tier) + " · " + row.Badge
+		}
 	}
+	return a.t("slot.authored", "tier", a.tierName(tier))
 }
 
 func (a *application) tierName(tier int) string {
@@ -346,17 +369,15 @@ func (a *application) tierName(tier int) string {
 func (a *application) slotBindButtons(c *ui.Context, id string) {
 	type choice struct{ id, label string }
 	var choices []choice
-	if a.settings.MatchWeights {
-		choices = []choice{{"400", a.t("slot.tier.400")}, {"500", a.t("slot.tier.500")}, {"700", a.t("slot.tier.700")}, {"keep", a.t("slot.keep")}}
+	showTiers := a.settings.MatchWeights || len(a.members()) > 1 && a.langPath(strings.SplitN(id, ".", 2)[0]) == ""
+	if showTiers {
+		choices = []choice{{"", a.t("weight.auto")}, {"400", a.t("slot.tier.400")}, {"500", a.t("slot.tier.500")}, {"700", a.t("slot.tier.700")}, {"keep", a.t("slot.keep")}}
 	} else {
 		choices = []choice{{"", a.t("slot.use")}, {"keep", a.t("slot.keep")}}
 	}
 	current := a.settings.SlotBind[id]
-	if a.settings.SlotKeep[id] && current == "" {
+	if a.settings.SlotKeep[id] {
 		current = "keep"
-	}
-	if current == "" && a.settings.MatchWeights {
-		current = strconv.Itoa(pipeline.DefaultSlotTier(id, 0))
 	}
 	ui.Row(c.Key("bind-" + id)).Gap(6).Wrap().Children(func() {
 		for _, item := range choices {

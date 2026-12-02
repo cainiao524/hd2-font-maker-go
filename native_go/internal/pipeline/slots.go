@@ -192,6 +192,8 @@ func (s *buildState) cjkExtraKeys(group string, have []uint32) []uint32 {
 	chars := s.base.Chars
 	if face := s.langFace[group]; face != nil {
 		chars = face.Chars
+	} else if len(s.family) > 1 {
+		chars = unionFaces(s.family...)
 	}
 	// Append takes only the custom font's characters inside the language's
 	// standard set, so a full CJK font still fits the original sheet width.
@@ -217,8 +219,10 @@ func (s *buildState) cjkExtraKeys(group string, have []uint32) []uint32 {
 
 func (s *buildState) canDraw(cp rune, group, mode string) bool {
 	var faces []*inventory.Face
-	if face := s.langFace[group]; face != nil {
-		faces = []*inventory.Face{face}
+	if sources := s.langSources[group]; len(sources) > 0 {
+		for _, src := range sources {
+			faces = append(faces, src.face)
+		}
 	} else {
 		faces = []*inventory.Face{s.base}
 		faces = append(faces, s.family...)

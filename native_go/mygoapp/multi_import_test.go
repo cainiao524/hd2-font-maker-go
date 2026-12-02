@@ -179,7 +179,7 @@ func TestMultiImportDoesNotPartiallyReplaceOnFailureOrCancel(t *testing.T) {
 	}
 }
 
-func TestMultiImportDeduplicatesCopiesAndIgnoresUnrelatedFaces(t *testing.T) {
+func TestMultiImportDeduplicatesCopiesAndExposesAllExplicitFaces(t *testing.T) {
 	b := batchBackend()
 	dir := filepath.Join("UserData", "Fonts", strings.Repeat("a", 64))
 	for _, name := range []string{"first.ttf", "copy.ttf"} {
@@ -197,16 +197,63 @@ func TestMultiImportDeduplicatesCopiesAndIgnoresUnrelatedFaces(t *testing.T) {
 	italic := base
 	italic.Style.Italic = true
 	other := base
+	other.Index = 1
 	other.Style.Family = "Other"
 	variable := base
+	variable.Index = 2
 	variable.Axes = []AxisInfo{{Tag: "wght", Min: 100, Default: 400, Max: 900}}
 	collection := FontInfo{Path: "weights.ttc", Faces: []FontFace{b.infos["weight-500.ttf"].Faces[0], b.infos["weight-700.ttf"].Faces[0]}}
 	collection.Faces[1].Index = 1
 	members := familyOf("regular.ttf", []FontFace{base}, base, collection, FontInfo{Path: "other.ttf", Faces: []FontFace{italic, other, variable}})
-	if len(members) != 3 {
-		t.Fatalf("wrong compatible faces: %+v", members)
+	if len(members) != 6 || !members[3].Style.Italic || members[4].Style.Family != "Other" || members[5].FaceIndex != 2 {
+		t.Fatalf("explicitly imported faces were lost: %+v", members)
 	}
 	if members[1].Style.Weight != 500 || members[2].Style.Weight != 700 || members[2].FaceIndex != 1 {
 		t.Fatalf("collection weights missing: %+v", members)
+	}
+}
+
+func TestDifferentMediumFontsForBodyAndTitleSurviveRestart(t *testing.T) {
+	b := batchBackend()
+	for _, name := range []string{"Body", "Title"} {
+		info := FontInfo{Path: filepath.Join("stored", name+".ttf"), Faces: []FontFace{{Name: name, Style: FaceStyle{Family: name, Weight: 500, Width: 5}}}}
+		b.infos[name+".ttf"], b.infos[info.Path] = info, info
+	}
+	a := testApp(t, b)
+	a.addFonts([]string{"Body.ttf"})
+	awaitState(t, a, func() bool { return !a.busy && !a.previewBusy })
+	a.addFonts([]string{"Title.ttf"})
+	awaitState(t, a, func() bool { return !a.busy && !a.previewBusy })
+	rows := a.weightRows()
+	if rows[0].Source != "Body" || rows[0].Kind != "reduction" || rows[1].Source != "Body" || rows[1].Kind != "native" || rows[2].Source != "Title" || rows[2].Kind != "synthetic" {
+		t.Fatalf("body and title assignments = %+v", rows)
+	}
+	a.setWeightRaw(400, true)
+	a.setWeightRaw(700, true)
+	a.save()
+	saved, err := LoadSettings(a.settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := testApp(t, b)
+	restarted.settings = saved
+	restarted.inspectFont(saved.Font.Path)
+	awaitState(t, restarted, func() bool { return !restarted.busy && !restarted.previewBusy })
+	rows = restarted.weightRows()
+	if !reflect.DeepEqual(saved.Font, restarted.settings.Font) || rows[0].Kind != "native" || rows[2].Kind != "native" || rows[2].Source != "Title" {
+		t.Fatalf("restored rows: %+v", rows)
+	}
+	restarted.setWeightRaw(700, false)
+	restarted.settings.MatchWeights = false
+	if row := restarted.weightRows()[2]; row.Source != "Title" || row.Kind != "native" {
+		t.Fatalf("disabled adaptation lost assigned title: %+v", row)
+	}
+	restarted.settings.MatchWeights = true
+	if row := restarted.weightRows()[2]; row.Source != "Title" || row.Kind != "synthetic" {
+		t.Fatalf("enabled adaptation lost assigned title: %+v", row)
+	}
+	if output := os.Getenv("HD2_MYGO_SCREENSHOTS"); output != "" {
+		restarted.settings.Locale = "zh-CN"
+		savePNG(t, filepath.Join(output, "mixed-font-weight-assignments.png"), ui.NewTester(restarted.view, 1140, 1300).Image())
 	}
 }

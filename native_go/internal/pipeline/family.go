@@ -11,49 +11,77 @@ import (
 	"hd2font/native/internal/sfntio"
 )
 
-// prepareFamily prepares every Options.Family face as the source was
-// prepared, so each weight can use the family's own drawing. Each face keeps
-// the pixel-grid mode its own units per em give it; the source's is basePixel.
-func (s *buildState) prepareFamily(basePixel bool) error {
-	pixel := make([]bool, len(s.options.Family))
-	var jobs []func(context.Context) (*inventory.Face, error)
-	for i, source := range s.options.Family {
-		jobs = append(jobs, func(ctx context.Context) (*inventory.Face, error) {
-			raw, err := os.ReadFile(source.Path)
-			if err != nil {
-				return nil, err
-			}
-			parsed, err := sfntio.Parse(raw, source.FaceIndex)
-			if err != nil {
-				return nil, err
-			}
-			if head := parsed.Tables["head"]; len(head) >= 20 {
-				pixel[i] = binary.BigEndian.Uint16(head[18:]) < 1000
-			}
-			data, err := s.ops.Prepare(ctx, raw, uint32(source.FaceIndex), map[string]float32{}, s.options.ProcessOutlines)
-			if err != nil {
-				return nil, fmt.Errorf("family face %s#%d: %w", source.Path, source.FaceIndex, err)
-			}
-			return inventory.InspectFace(data)
+type weightSource struct {
+	face     *inventory.Face
+	identity string
+	weight   uint16
+	pixel    bool
+	index    int
+	raw      []byte // Needed only to instantiate variable faces at another coordinate.
+	axes     []axis
+	coords   map[string]float32
+}
+
+func newWeightSource(face *inventory.Face, raw []byte, index int, weight uint16, pixel bool, axes []axis, coords map[string]float32) weightSource {
+	identity := fmt.Sprintf("%s#%d", inventory.Digest(raw), index)
+	if len(axes) == 0 {
+		raw = nil
+	}
+	return weightSource{face: face, identity: identity, weight: weight, pixel: pixel, index: index, raw: raw, axes: axes, coords: coords}
+}
+
+func (s *buildState) loadWeightSource(ctx context.Context, file FontFace, coords map[string]float32) (weightSource, error) {
+	raw, err := os.ReadFile(file.Path)
+	if err != nil {
+		return weightSource{}, err
+	}
+	parsed, err := sfntio.Parse(raw, file.FaceIndex)
+	if err != nil {
+		return weightSource{}, err
+	}
+	head := parsed.Tables["head"]
+	pixel := len(head) >= 20 && binary.BigEndian.Uint16(head[18:]) < 1000
+	style, err := inventory.DescribeStyle(raw, file.FaceIndex)
+	if err != nil {
+		return weightSource{}, err
+	}
+	axes, err := s.ops.Axes(raw, file.FaceIndex)
+	if err != nil {
+		return weightSource{}, err
+	}
+	data, err := s.ops.Prepare(ctx, raw, uint32(file.FaceIndex), coords, s.options.ProcessOutlines)
+	if err != nil {
+		return weightSource{}, fmt.Errorf("font %s#%d: %w", file.Path, file.FaceIndex, err)
+	}
+	face, err := inventory.InspectFace(data)
+	if err != nil {
+		return weightSource{}, err
+	}
+	return newWeightSource(face, raw, file.FaceIndex, style.Weight, pixel, axes, coords), nil
+}
+
+func (s *buildState) prepareFamily() error {
+	var jobs []func(context.Context) (weightSource, error)
+	for _, file := range s.options.Family {
+		jobs = append(jobs, func(ctx context.Context) (weightSource, error) {
+			return s.loadWeightSource(ctx, file, nil)
 		})
 	}
-	faces, err := runJobs(s.ctx, jobs, s.options.Workers, s.stage("Preparing family faces"))
+	others, err := runJobs(s.ctx, jobs, s.options.Workers, s.stage("Preparing imported faces"))
 	if err != nil {
 		return err
 	}
-	all := append([]*inventory.Face{s.base}, faces...)
+	all := append(s.sources, others...)
 	keys := make([]string, len(all))
-	for i, face := range all {
-		keys[i] = face.Digest
+	for i, src := range all {
+		keys[i] = src.identity
 	}
 	keep, pins := inventory.UniqueFaces(keys, s.options.WeightFaces)
 	s.options.WeightFaces = pins
+	s.sources = nil
 	for _, index := range keep {
-		s.family = append(s.family, all[index])
-	}
-	s.familyPixel = map[string]bool{s.base.Digest: basePixel}
-	for i, face := range faces {
-		s.familyPixel[face.Digest] = pixel[i]
+		s.sources = append(s.sources, all[index])
+		s.family = append(s.family, all[index].face)
 	}
 	if len(s.family) > 1 {
 		for _, face := range s.family {
@@ -63,21 +91,80 @@ func (s *buildState) prepareFamily(basePixel bool) error {
 	return nil
 }
 
-// pickFace returns the family face a game weight uses and the weight to pass to
-// synthetic emphasis, or 0 when the face is used as drawn.
-func (s *buildState) pickFace(weight int) (*inventory.Face, int) {
-	weights := make([]uint16, len(s.family))
-	for i, face := range s.family {
-		weights[i] = face.Weight
+type sourcePlan struct {
+	source   weightSource
+	emphasis int
+	method   string
+	coords   map[string]float32
+	instance bool
+}
+
+func (s *buildState) planWeight(sources []weightSource, target, anchor int, pins map[int]int, rawRows map[int]bool, member int) sourcePlan {
+	weights := make([]uint16, len(sources))
+	for i, src := range sources {
+		weights[i] = src.weight
 	}
-	index, emphasis := inventory.PickFace(weights, s.options.WeightFaces, weight)
-	return s.family[index], emphasis
+	row := inventory.WeightRow(target)
+	asDrawn := rawRows[row] || member >= 0
+	index, emphasis, method := inventory.ResolveWeight(weights, pins, target, anchor, s.options.MatchWeights, asDrawn, len(sources[0].axes) > 0)
+	if member >= 0 {
+		// test8 face:N indexed the extra faces, excluding the primary, and
+		// fell back to the primary if that extra face was unavailable.
+		index, emphasis, method = 0, 0, "authored_static"
+		if member < len(sources)-1 {
+			index = member + 1
+		}
+	}
+	src := sources[index]
+	plan := sourcePlan{source: src, emphasis: emphasis, method: method, coords: cloneAxes(src.coords)}
+	if len(src.axes) != 0 && emphasis == 0 {
+		plan.method = "native_variable"
+	}
+	if !s.options.MatchWeights || asDrawn {
+		return plan
+	}
+	for _, axis := range src.axes {
+		if axis.Tag != "wght" {
+			continue
+		}
+		base, ok := plan.coords["wght"]
+		if !ok {
+			base = axis.Default
+		}
+		plan.coords["wght"] = inventory.WeightCoordinate(axis.Min, axis.Default, axis.Max, base, target, len(sources) > 1)
+		plan.instance, plan.emphasis, plan.method = true, 0, "native_variable"
+		break
+	}
+	return plan
+}
+
+func (s *buildState) renderWeight(ctx context.Context, plan sourcePlan) (*inventory.Face, int, error) {
+	src := plan.source
+	var data []byte
+	var fallbacks int
+	var err error
+	switch {
+	case plan.instance:
+		data, err = s.ops.Prepare(ctx, src.raw, uint32(src.index), plan.coords, s.options.ProcessOutlines)
+	case plan.emphasis != 0:
+		data, fallbacks, err = s.ops.Style(ctx, src.face.Data, plan.emphasis, src.pixel, s.options.ProcessOutlines)
+	default:
+		return src.face, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	face, err := inventory.InspectFace(data)
+	if err != nil {
+		return nil, 0, err
+	}
+	return face, fallbacks, hasCoverage(face, src.face.Chars, "weight styling")
 }
 
 // familyFallbacks lists the family faces other than used, nearest weight first.
-func (s *buildState) familyFallbacks(used *inventory.Face, weight int) []*inventory.Face {
+func familyFallbacks(family []*inventory.Face, used *inventory.Face, weight int) []*inventory.Face {
 	var out []*inventory.Face
-	for _, face := range s.family {
+	for _, face := range family {
 		if face.Digest != used.Digest {
 			out = append(out, face)
 		}

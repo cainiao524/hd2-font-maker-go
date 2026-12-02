@@ -195,6 +195,29 @@ func (a *application) inspectFont(path string) {
 	a.inspectFonts(paths)
 }
 
+// addFonts keeps the existing sources and their assignments when more files
+// are selected or dropped. inspectFonts remains the explicit replace operation.
+func (a *application) addFonts(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	var selected []string
+	if a.settings.Font.Path != "" {
+		selected = append(selected, a.settings.Font.Path)
+		for _, path := range a.settings.Font.SelectedFiles {
+			if !slices.Contains(selected, path) {
+				selected = append(selected, path)
+			}
+		}
+	}
+	for _, path := range paths {
+		if !slices.Contains(selected, path) {
+			selected = append(selected, path)
+		}
+	}
+	a.inspectFonts(selected)
+}
+
 // inspectFonts replaces the selection atomically, inspecting only these files.
 // The chooser and drops call this directly so a single selection clears a batch.
 func (a *application) inspectFonts(paths []string) {
@@ -270,11 +293,27 @@ func (a *application) inspectFonts(paths []string) {
 			} else {
 				a.applyFamily(members)
 				if related {
-					a.settings.Font.WeightFaces = remapWeightFaces(previous, a.members())
+					pins := remapWeightFaces(previous, a.members())
+					if len(previous.Family) > 0 || len(a.settings.Font.WeightFaces) == 0 {
+						a.settings.Font.WeightFaces = pins
+					} else {
+						maps.Copy(a.settings.Font.WeightFaces, pins)
+					}
 				}
 			}
 			if related {
 				a.settings.Font.SingleFontWeight = previous.SingleFontWeight
+				a.settings.Font.RawWeights = nil
+				for tier, raw := range previous.RawWeights {
+					_, wasPinned := previous.WeightFaces[tier]
+					_, isPinned := a.settings.Font.WeightFaces[tier]
+					if raw && len(a.settings.Font.Family) > 0 && (!wasPinned || isPinned) {
+						if a.settings.Font.RawWeights == nil {
+							a.settings.Font.RawWeights = map[int]bool{}
+						}
+						a.settings.Font.RawWeights[tier] = true
+					}
+				}
 			}
 			a.settings.Font.SelectedFiles = nil
 			if len(infos) > 1 {
@@ -326,13 +365,14 @@ func (a *application) requestPreview() {
 	a.previewCancel, a.previewBusy = cancel, true
 	req := PreviewRequest{Font: a.settings.Font, Text: a.settings.PreviewText,
 		MatchWeights: a.settings.MatchWeights, ProcessOutlines: a.settings.ProcessOutlines, Width: 1000, Height: 480}
-	if req.MatchWeights {
+	if req.MatchWeights || req.Font.AssignedSources() {
 		req.Weight = a.previewWeight
 	}
 	req.Font.Axes = maps.Clone(req.Font.Axes)
 	req.Font.Family = slices.Clone(req.Font.Family)
 	req.Font.SelectedFiles = slices.Clone(req.Font.SelectedFiles)
 	req.Font.WeightFaces = maps.Clone(req.Font.WeightFaces)
+	req.Font.RawWeights = maps.Clone(req.Font.RawWeights)
 	go func() {
 		defer cancel()
 		result, err := a.backend.Preview(ctx, req)
@@ -408,6 +448,7 @@ func (a *application) generate() {
 	req.Font.Family = slices.Clone(req.Font.Family)
 	req.Font.SelectedFiles = slices.Clone(req.Font.SelectedFiles)
 	req.Font.WeightFaces = maps.Clone(req.Font.WeightFaces)
+	req.Font.RawWeights = maps.Clone(req.Font.RawWeights)
 	if key := ValidateRequest(req); key != "" {
 		a.setError(key, nil)
 		return
@@ -500,13 +541,15 @@ func (a *application) chooseLanguageFont(lang string) {
 	if a.settings.LangFonts == nil {
 		a.settings.LangFonts = map[string]FontSelection{}
 	}
-	current := a.settings.LangFonts[lang]
-	current.Path = paths[0]
-	a.settings.LangFonts[lang] = current
+	a.settings.LangFonts[lang] = FontSelection{Path: paths[0]}
 	a.changed(false)
 }
 
 func (a *application) chooseFont() {
+	a.chooseFontFiles(false)
+}
+
+func (a *application) chooseFontFiles(replace bool) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.window, Title: a.t("dialog.import"), DefaultPath: a.fontDraft,
 		Multiple: true,
 		Filters:  []mygo.FileFilter{{Name: a.t("file.fonts"), Extensions: []string{"ttf", "otf", "ttc", "otc"}}}})
@@ -515,7 +558,11 @@ func (a *application) chooseFont() {
 		return
 	}
 	if len(paths) != 0 {
-		a.inspectFonts(paths)
+		if replace {
+			a.inspectFonts(paths)
+		} else {
+			a.addFonts(paths)
+		}
 	}
 }
 

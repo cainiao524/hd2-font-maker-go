@@ -1,14 +1,11 @@
 package pipeline
 
 import (
-	"encoding/binary"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 
 	"hd2font/native/internal/inventory"
-	"hd2font/native/internal/sfntio"
 )
 
 // DefaultSlotTier is the weight row a slot uses when the user has not
@@ -80,33 +77,31 @@ func (s *buildState) styledFor(archive string, face *inventory.Face) *inventory.
 
 func (s *buildState) inspectLanguageFonts() error {
 	s.langFace = map[string]*inventory.Face{}
+	s.langSources = map[string][]weightSource{}
 	for lang, font := range s.options.LangFonts {
 		if strings.TrimSpace(font.Path) == "" {
 			continue
 		}
-		face, err := inspectFontFile(font.Path, font.FaceIndex)
+		base, err := s.loadWeightSource(s.ctx, FontFace{font.Path, font.FaceIndex}, font.Axes)
 		if err != nil {
 			return fmt.Errorf("language %s font: %w", lang, err)
 		}
-		s.langFace[lang] = face
+		sources := []weightSource{base}
+		faces := []*inventory.Face{base.face}
+		for _, file := range font.Family {
+			source, err := s.loadWeightSource(s.ctx, file, nil)
+			if err != nil {
+				return fmt.Errorf("language %s font: %w", lang, err)
+			}
+			sources = append(sources, source)
+			faces = append(faces, source.face)
+		}
+		s.langSources[lang] = sources
+		coverage := *base.face
+		coverage.Chars = unionFaces(faces...)
+		s.langFace[lang] = &coverage
 	}
 	return nil
-}
-
-func inspectFontFile(path string, index int) (*inventory.Face, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	parsed, err := sfntio.Parse(raw, index)
-	if err != nil {
-		return nil, err
-	}
-	data, err := parsed.Bytes()
-	if err != nil {
-		return nil, err
-	}
-	return inventory.InspectFace(data)
 }
 
 func (s *buildState) applyLanguageSlots() error {
@@ -121,7 +116,7 @@ func (s *buildState) applyLanguageSlots() error {
 				continue
 			}
 			id := s.slotID(r.Archive, face)
-			key := r.Archive + "/" + id
+			key := r.Archive + "/" + face.Digest
 			if seen[key] {
 				continue
 			}
@@ -136,16 +131,29 @@ func (s *buildState) applyLanguageSlots() error {
 				source = font.Path
 			}
 			label := slotLabel(s.options.MatchWeights, kept, source != "main", tier, member)
-			s.report.SlotUses = append(s.report.SlotUses, SlotUse{ID: id, Language: lang, Tier: tier, Source: source, Kept: kept, Label: label})
+			use := SlotUse{ID: id, Language: lang, Tier: tier, Source: source, Kept: kept, Label: label}
 			if kept {
+				s.report.SlotUses = append(s.report.SlotUses, use)
 				continue
 			}
-			bind := s.options.SlotBind[id]
-			ownFont := source != "main"
-			if !ownFont && bind == "" {
+			sources, anchor, pins, rawRows := s.sources, s.options.SingleFontWeight, s.options.WeightFaces, s.options.RawWeights
+			ownFont := s.langSources[lang] != nil
+			if ownFont {
+				font := s.options.LangFonts[lang]
+				sources, anchor, pins, rawRows = s.langSources[lang], font.SingleFontWeight, font.WeightFaces, font.RawWeights
+			}
+			// Preserve the original game weight for legacy automatic selection.
+			target := tier
+			if !ownFont && s.options.SlotBind[id] == "" && !(len(s.sources) > 1 && s.options.AssignedSources) {
+				target = int(face.Weight)
+			}
+			plan := s.planWeight(sources, target, anchor, pins, rawRows, member)
+			use.FontName, use.Method = plan.source.face.Name, plan.method
+			s.report.SlotUses = append(s.report.SlotUses, use)
+			if !ownFont && member < 0 && target == int(face.Weight) {
 				continue
 			}
-			if err := s.overrideSlot(r.Archive, face, lang, tier, member); err != nil {
+			if err := s.overrideSlot(r.Archive, face, plan, sources, target); err != nil {
 				return err
 			}
 		}
@@ -193,32 +201,31 @@ func slotLabel(match, kept, own bool, tier, member int) string {
 	return fmt.Sprintf("custom:%d", tier)
 }
 
-func (s *buildState) overrideSlot(archive string, original *inventory.Face, lang string, tier, member int) error {
-	source, pixel, single, pins, err := s.slotSource(lang, member)
+func (s *buildState) overrideSlot(archive string, original *inventory.Face, plan sourcePlan, sources []weightSource, target int) error {
+	styled, _, err := s.renderWeight(s.ctx, plan)
 	if err != nil {
 		return err
 	}
-	data := source.Data
-	if s.options.MatchWeights && member < 0 {
-		emphasis, _ := inventory.SingleFontEmphasis(single, tier, pins)
-		if emphasis != 0 {
-			styled, _, err := s.ops.Style(s.ctx, source.Data, emphasis, pixel, s.options.ProcessOutlines)
-			if err != nil {
-				return err
-			}
-			data = styled
-		}
+	var family []*inventory.Face
+	for _, other := range sources {
+		family = append(family, other.face)
 	}
-	styled, err := inventory.InspectFace(data)
-	if err != nil {
-		return err
+	fallbacks := familyFallbacks(family, plan.source.face, target)
+	var parts [][]byte
+	for _, other := range fallbacks {
+		parts = append(parts, other.Data)
 	}
-	merged, err := s.ops.Merge(s.ctx, data, nil)
+	if s.slotFallbacks == nil {
+		s.slotFallbacks = map[string][]*inventory.Face{}
+	}
+	key := archive + "/" + original.Digest
+	s.slotFallbacks[key] = fallbacks
+	merged, err := s.ops.Merge(s.ctx, styled.Data, parts)
 	if err != nil {
 		return err
 	}
 	ttf := original.Format == "ttf"
-	converted, metrics, err := s.ops.Conform(s.ctx, merged, ttf, original.UPM, data, s.options.ProcessOutlines)
+	converted, metrics, err := s.ops.Conform(s.ctx, merged, ttf, original.UPM, styled.Data, s.options.ProcessOutlines)
 	if err != nil {
 		return err
 	}
@@ -226,7 +233,7 @@ func (s *buildState) overrideSlot(archive string, original *inventory.Face, lang
 	if err != nil {
 		return err
 	}
-	required := styled.Chars
+	required := unionFaces(append([]*inventory.Face{styled}, fallbacks...)...)
 	if s.options.StripEmptyGlyphs {
 		stripped, removed, err := stripEmptyGlyphs(registered)
 		if err != nil {
@@ -238,50 +245,7 @@ func (s *buildState) overrideSlot(archive string, original *inventory.Face, lang
 			s.noteEmpty(original.Name, removed)
 		}
 	}
-	key := archive + "/" + original.Digest
 	s.slotStyled[key] = styled
 	s.slotRepl[key] = replacement{data: registered, metrics: metrics, required: required}
 	return nil
-}
-
-func (s *buildState) slotSource(lang string, member int) (*inventory.Face, bool, int, map[int]int, error) {
-	font, own := s.options.LangFonts[lang]
-	path := s.options.FontPath
-	index := s.options.FaceIndex
-	single := s.options.SingleFontWeight
-	pins := s.options.WeightFaces
-	if own && strings.TrimSpace(font.Path) != "" {
-		path = font.Path
-		index = font.FaceIndex
-		single = font.SingleFontWeight
-		pins = font.WeightFaces
-		if member >= 0 && member < len(font.Family) {
-			path = font.Family[member].Path
-			index = font.Family[member].FaceIndex
-		}
-	} else if member >= 0 && member < len(s.options.Family) {
-		path = s.options.Family[member].Path
-		index = s.options.Family[member].FaceIndex
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, false, 0, nil, err
-	}
-	parsed, err := sfntio.Parse(raw, index)
-	if err != nil {
-		return nil, false, 0, nil, err
-	}
-	pixel := false
-	if len(parsed.Tables["head"]) >= 20 {
-		pixel = binary.BigEndian.Uint16(parsed.Tables["head"][18:]) < 1000
-	}
-	prepared, err := s.ops.Prepare(s.ctx, raw, uint32(index), nil, s.options.ProcessOutlines)
-	if err != nil {
-		return nil, false, 0, nil, err
-	}
-	face, err := inventory.InspectFace(prepared)
-	if err != nil {
-		return nil, false, 0, nil, err
-	}
-	return face, pixel, single, pins, nil
 }

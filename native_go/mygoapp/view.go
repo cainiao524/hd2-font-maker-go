@@ -138,7 +138,7 @@ func (a *application) view(c *ui.Context) {
 				fonts = append(fonts, path)
 			}
 		}
-		a.inspectFonts(fonts)
+		a.addFonts(fonts)
 	}
 }
 
@@ -244,7 +244,7 @@ func (a *application) toolbar(c *ui.Context) {
 			}
 			a.requestPreview()
 		}
-		if a.settings.MatchWeights {
+		if a.settings.MatchWeights || a.settings.Font.AssignedSources() {
 			index := slices.Index(weightTargets, a.previewWeight)
 			if ui.Segmented(c.Key("preview-weight"), &index, a.t("weight.regular"), a.t("weight.medium"), a.t("weight.bold")).Height(34).Changed() && index >= 0 {
 				a.previewWeight = weightTargets[index]
@@ -588,7 +588,8 @@ func (a *application) fontStep(c *ui.Context) {
 				ui.Text(c, name).FontSize(14).FontWeight(700).SingleLine()
 				muted(c, a.familyLine(), 12).SingleLine()
 			})
-			iconButton(c, "choose-font", a.t("font.add"), "file-type", false).Disabled(a.busy).OnClick(a.chooseFont)
+			iconButton(c, "choose-font", a.t("font.add"), "plus", false).Disabled(a.busy).OnClick(a.chooseFont)
+			iconButton(c, "replace-fonts", a.t("font.replace"), "file-type", false).Disabled(a.busy).OnClick(func() { a.chooseFontFiles(true) })
 			iconButton(c, "load-font", a.t("font.reload"), "rotate-ccw", false).Disabled(a.busy).OnClick(func() { a.inspectFont(a.fontDraft) })
 		})
 		if a.hasOtherFaces() {
@@ -605,7 +606,7 @@ func (a *application) fontStep(c *ui.Context) {
 			}
 		}
 		a.axesView(c)
-		if a.settings.MatchWeights {
+		if a.settings.MatchWeights || len(a.members()) > 1 {
 			a.weightSources(c)
 		}
 	})
@@ -615,20 +616,21 @@ func (a *application) weightSources(c *ui.Context) {
 	rows := a.weightRows()
 	members := a.members()
 	ui.Column(c.Key("weight-sources")).Gap(4).MinWidth(0).Children(func() {
-		if len(members) == 1 && len(rows) > 0 && rows[0].Kind != "variable" {
+		if a.settings.MatchWeights && len(members) == 1 && len(rows) > 0 && rows[0].Kind != "variable" {
 			labels := []string{a.t("weight.single_regular") + " (400)", a.t("weight.medium") + " (500)", a.t("weight.bold") + " (700)"}
 			selected := labels[slices.Index(weightTargets, inventory.SingleFontAnchor(a.settings.Font.SingleFontWeight))]
 			muted(c, a.t("weight.single_source"), 12)
 			if ui.Select(c.Key("single-font-weight"), &selected, labels).FillWidth().Height(32).Label(a.t("weight.single_source")).Disabled(a.busy).Changed() {
 				a.settings.Font.SingleFontWeight = weightTargets[slices.Index(labels, selected)]
 				a.settings.Font.WeightFaces = nil
+				a.settings.Font.RawWeights = nil
 				a.changed(true)
 			}
 			muted(c, a.t("weight.single_help"), 11)
 		}
 		ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 			muted(c, a.t("weight.source"), 12).Grow(1).MinWidth(0)
-			if len(rows) > 0 && rows[0].Kind != "variable" {
+			if len(members) == 1 && len(rows) > 0 && rows[0].Kind != "variable" {
 				if link(c, "weight-manual", a.t("weight.manual")).Disabled(a.busy).Clicked() {
 					a.manualWeights = !a.manualWeights
 				}
@@ -636,20 +638,22 @@ func (a *application) weightSources(c *ui.Context) {
 		})
 		labels := map[int]string{400: a.t("weight.regular"), 500: a.t("weight.medium"), 700: a.t("weight.bold")}
 		for _, row := range rows {
+			if len(members) > 1 {
+				a.assignedWeightRow(c, row, labels[row.Target])
+				continue
+			}
 			ui.Row(c.Key(fmt.Sprint("weight-row-", row.Target))).AlignItems(ui.Center).Gap(8).MinHeight(32).Padding(0, 10).Background(cField).Border(1, ui.RGB(36, 37, 42)).MinWidth(0).Children(func() {
 				ui.Text(c, labels[row.Target]).FontWeight(700).FontSize(13).SingleLine()
 				ui.Text(c, "←").FontSize(13).TextColor(cDim)
 				if a.manualWeights && row.Kind != "variable" {
 					options := append([]string{a.t("weight.auto")}, a.memberLabels()...)
 					synthetic := a.t("weight.synthetic")
-					if len(members) == 1 {
-						_, method := inventory.SingleFontEmphasis(a.settings.Font.SingleFontWeight, row.Target, map[int]int{row.Target: -1})
-						switch method {
-						case "synthetic_reduction":
-							synthetic = a.t("weight.synthetic_thin")
-						case "authored_static":
-							synthetic = a.t("weight.original")
-						}
+					_, method := inventory.SingleFontEmphasis(a.settings.Font.SingleFontWeight, row.Target, map[int]int{row.Target: -1})
+					switch method {
+					case "synthetic_reduction":
+						synthetic = a.t("weight.synthetic_thin")
+					case "authored_static":
+						synthetic = a.t("weight.original")
 					}
 					options = append(options, synthetic)
 					selected := options[0]
@@ -663,9 +667,9 @@ func (a *application) weightSources(c *ui.Context) {
 					if ui.Select(c.Key(fmt.Sprint("weight-pin-", row.Target)), &selected, options).Grow(1).MinWidth(0).Height(30).Label(labels[row.Target]).Disabled(a.busy).Changed() {
 						a.pinWeight(row.Target, slices.Index(options, selected), len(options))
 					}
-					return
+				} else {
+					ui.Text(c, row.Source).FontSize(12).TextColor(ui.RGB(217, 217, 210)).SingleLine().Grow(1).MinWidth(0)
 				}
-				ui.Text(c, row.Source).FontSize(12).TextColor(ui.RGB(217, 217, 210)).SingleLine().Grow(1).MinWidth(0)
 				border, ink := ui.RGB(74, 75, 82), cSoft
 				if row.Kind == "synthetic" || row.Kind == "reduction" {
 					border, ink = cWarnLine, cWarn
@@ -674,6 +678,65 @@ func (a *application) weightSources(c *ui.Context) {
 			})
 		}
 	})
+}
+
+// The font picker needs its own line in the three-column desktop layout.
+func (a *application) assignedWeightRow(c *ui.Context, row weightRow, label string) {
+	target := row.Target
+	ui.Column(c.Key(fmt.Sprint("weight-row-", target))).Gap(4).Padding(5, 8).Background(cField).Border(1, cFieldLine).MinWidth(0).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).MinWidth(0).Children(func() {
+			ui.Text(c, fmt.Sprintf("%s %d", label, target)).FontWeight(700).FontSize(13).SingleLine().Shrink(0)
+			options := append([]string{a.t("weight.auto") + " · " + row.Source}, a.memberLabels()...)
+			selected := options[0]
+			if pin, ok := a.settings.Font.WeightFaces[target]; ok && pin >= -1 && pin+1 < len(options) {
+				selected = options[1+max(pin, 0)]
+			}
+			if ui.Select(c.Key(fmt.Sprint("weight-pin-", target)), &selected, options).Grow(1).MinWidth(0).Height(30).Label(label).Disabled(a.busy).Changed() {
+				a.setWeightSource(target, slices.Index(options, selected)-1)
+			}
+		})
+		if a.settings.MatchWeights {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).MinWidth(0).Children(func() {
+				modes := []string{a.t("weight.adapt"), a.t("weight.original")}
+				mode := modes[0]
+				if a.settings.Font.RawWeights[target] {
+					mode = modes[1]
+				}
+				if ui.Select(c.Key(fmt.Sprint("weight-mode-", target)), &mode, modes).Grow(1).MinWidth(0).Height(28).Label(label + " · " + a.t("weight.adapt")).Disabled(a.busy).Changed() {
+					a.setWeightRaw(target, mode == modes[1])
+				}
+				ink := cSoft
+				if row.Kind == "synthetic" || row.Kind == "reduction" {
+					ink = cWarn
+				}
+				ui.Text(c, row.Badge).FontSize(12).TextColor(ink).SingleLine().Shrink(0)
+			})
+		}
+	})
+}
+
+func (a *application) setWeightSource(target, member int) {
+	if member < 0 {
+		delete(a.settings.Font.WeightFaces, target)
+	} else {
+		if a.settings.Font.WeightFaces == nil {
+			a.settings.Font.WeightFaces = map[int]int{}
+		}
+		a.settings.Font.WeightFaces[target] = member
+	}
+	a.changed(true)
+}
+
+func (a *application) setWeightRaw(target int, raw bool) {
+	if raw {
+		if a.settings.Font.RawWeights == nil {
+			a.settings.Font.RawWeights = map[int]bool{}
+		}
+		a.settings.Font.RawWeights[target] = true
+	} else {
+		delete(a.settings.Font.RawWeights, target)
+	}
+	a.changed(true)
 }
 
 // pinWeight records a manual choice for a weight row: option 0 is automatic,

@@ -60,7 +60,7 @@ func TestCollectionKeepsEqualWeightFaces(t *testing.T) {
 	other := regular
 	other.Index, other.Style.Family = 4, "Other"
 	members := familyOf("font.ttc", []FontFace{regular, supplement, bold, italic, other}, regular)
-	if len(members) != 3 || members[1].FaceIndex != 1 || members[2].FaceIndex != 2 {
+	if len(members) != 5 || members[1].FaceIndex != 1 || members[2].FaceIndex != 2 || !members[3].Style.Italic || members[4].Style.Family != "Other" {
 		t.Fatalf("collection members: %+v", members)
 	}
 }

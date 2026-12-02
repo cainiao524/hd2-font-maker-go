@@ -25,28 +25,30 @@ type replacement struct {
 	required map[rune]struct{}
 }
 type buildState struct {
-	ctx          context.Context
-	inv          *inventory.Inventory
-	ops          fontOps
-	options      Options
-	progress     func(string)
-	work         string
-	report       *Report
-	base         *inventory.Face
-	selected     map[string]inventory.Selection
-	templates    []*inventory.Face
-	styled       map[string]*inventory.Face
-	merged       map[string]*inventory.Face
-	fallbacks    map[string][]*inventory.Face
-	replacements map[string]replacement
-	atlasUses    []inventory.AtlasSelection
-	changes      map[string][]archiveio.Resource
-	changed      map[string]*inventory.Resource
-	family       []*inventory.Face // base first, then the prepared Options.Family faces
-	familyPixel  map[string]bool   // each family face's pixel-grid mode, by digest
-	langFace     map[string]*inventory.Face
-	slotStyled   map[string]*inventory.Face
-	slotRepl     map[string]replacement
+	ctx           context.Context
+	inv           *inventory.Inventory
+	ops           fontOps
+	options       Options
+	progress      func(string)
+	work          string
+	report        *Report
+	base          *inventory.Face
+	selected      map[string]inventory.Selection
+	templates     []*inventory.Face
+	styled        map[string]*inventory.Face
+	merged        map[string]*inventory.Face
+	fallbacks     map[string][]*inventory.Face
+	replacements  map[string]replacement
+	atlasUses     []inventory.AtlasSelection
+	changes       map[string][]archiveio.Resource
+	changed       map[string]*inventory.Resource
+	family        []*inventory.Face // base first, then the prepared Options.Family faces
+	sources       []weightSource
+	langSources   map[string][]weightSource
+	langFace      map[string]*inventory.Face
+	slotStyled    map[string]*inventory.Face
+	slotFallbacks map[string][]*inventory.Face
+	slotRepl      map[string]replacement
 }
 
 func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options Options, progress func(string), generate atlasGenerator) (*Report, error) {
@@ -112,7 +114,7 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 	}
 	defer os.RemoveAll(work)
 	s := &buildState{ctx: ctx, inv: inv, ops: ops, options: options, progress: progress, work: work, styled: make(map[string]*inventory.Face), fallbacks: make(map[string][]*inventory.Face), replacements: make(map[string]replacement), changes: make(map[string][]archiveio.Resource), changed: make(map[string]*inventory.Resource), slotStyled: map[string]*inventory.Face{}, slotRepl: map[string]replacement{}}
-	s.report = &Report{Tool: "HD2 Font Mod Generator", Version: "2.2.7-test8", EngineProfile: "python-1.3.7-parity-v1", CreatedAt: time.Now().UTC().Format(time.RFC3339), Name: options.Name, Selections: []SelectionReport{}, Resources: []ResourceReport{}, Atlases: []AtlasReport{}, RuntimeSlots: []RuntimeReport{}, StyleAdaptation: []StyleReport{}, FontReadback: []FontVerification{}, FullReplacement: true, NoesisFamilyStylePreserved: true, Files: make(map[string]FileReport), Performance: map[string]any{"package_cache_hit": false, "cache_hits": 0, "cache_misses": 0, "style_workers": options.Workers, "merge_workers": options.Workers, "format_workers": options.Workers, "atlas_workers": options.Workers}, LosslessCompression: map[string]any{"cff_profiles": []any{}, "zip_deflate_level": options.ZIPLevel, "texture_bytes_unchanged": true, "resource_offset_aliasing": false}, Note: "Font resources and packaging verified offline; in-game rendering has not been verified. Fallback glyphs do not add game translations."}
+	s.report = &Report{Tool: "HD2 Font Mod Generator", Version: "2.2.8-preview.1", EngineProfile: "python-1.3.7-parity-v1", CreatedAt: time.Now().UTC().Format(time.RFC3339), Name: options.Name, Selections: []SelectionReport{}, Resources: []ResourceReport{}, Atlases: []AtlasReport{}, RuntimeSlots: []RuntimeReport{}, StyleAdaptation: []StyleReport{}, FontReadback: []FontVerification{}, FullReplacement: true, NoesisFamilyStylePreserved: true, Files: make(map[string]FileReport), Performance: map[string]any{"package_cache_hit": false, "cache_hits": 0, "cache_misses": 0, "style_workers": options.Workers, "merge_workers": options.Workers, "format_workers": options.Workers, "atlas_workers": options.Workers}, LosslessCompression: map[string]any{"cff_profiles": []any{}, "zip_deflate_level": options.ZIPLevel, "texture_bytes_unchanged": true, "resource_offset_aliasing": false}, Note: "Font resources and packaging verified offline; in-game rendering has not been verified. Fallback glyphs do not add game translations."}
 	s.report.Performance["glyph_pipeline"] = "python-1.3.7-parity-v1"
 	if options.FontPath == "" {
 		return s.completeSimplified(generate)
@@ -153,8 +155,9 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 	if err = hasCoverage(s.base, sourceFace.Chars, "preparation"); err != nil {
 		return nil, err
 	}
-	if len(options.Family) > 0 && len(axes) == 0 && options.MatchWeights {
-		if err = s.prepareFamily(pixelGrid); err != nil {
+	s.sources = []weightSource{newWeightSource(s.base, raw, options.FaceIndex, sourceFace.Weight, pixelGrid, axes, options.Axes)}
+	if len(options.Family) > 0 && (options.AssignedSources || (len(axes) == 0 && options.MatchWeights)) {
+		if err = s.prepareFamily(); err != nil {
 			return nil, err
 		}
 	}
@@ -238,7 +241,7 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 	}
 	stage := time.Now()
 	s.report.Performance["preparation_seconds"] = stage.Sub(started).Seconds()
-	if err = s.styles(raw, axes, pixelGrid); err != nil {
+	if err = s.styles(); err != nil {
 		return nil, err
 	}
 	s.report.Performance["style_seconds"] = time.Since(stage).Seconds()

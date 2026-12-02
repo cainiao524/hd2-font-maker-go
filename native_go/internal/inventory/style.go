@@ -202,3 +202,48 @@ func PickFace(weights []uint16, pins map[int]int, target int) (index, emphasis i
 	}
 	return index, 400 + target - int(weights[index])
 }
+
+// ResolveWeight selects a source even when adaptation is disabled. An explicit
+// multi-face assignment may adapt the chosen face in either direction. Bold
+// sources at or above the title weight retain their drawing.
+func ResolveWeight(weights []uint16, pins map[int]int, target, anchor int, match, asDrawn, variableBase bool) (index, emphasis int, method string) {
+	if len(weights) <= 1 {
+		if match && !asDrawn {
+			emphasis, method = SingleFontEmphasis(anchor, target, pins)
+			return 0, emphasis, method
+		}
+		return 0, 0, "authored_static"
+	}
+	row := WeightRow(target)
+	pin, pinned := pins[row]
+	index, emphasis = PickFace(weights, pins, target)
+	if !pinned && (!match || variableBase) {
+		index, emphasis = 0, 0
+	}
+	if !match || asDrawn {
+		return index, 0, "family_face"
+	}
+	delta := target - int(weights[index])
+	if pinned && pin >= 0 && pin < len(weights) {
+		if delta > 0 {
+			return index, 400 + delta, "family_synthetic_emphasis"
+		}
+		if row < 700 && delta < 0 {
+			return index, max(300, 400+delta), "family_synthetic_reduction"
+		}
+	}
+	if emphasis > 0 {
+		return index, emphasis, "family_synthetic_emphasis"
+	}
+	return index, 0, "family_face"
+}
+
+// A mixed selection uses the target's actual wght coordinate plus any manual
+// offset from the axis default. Lone variable fonts retain their legacy offset.
+func WeightCoordinate(minimum, initial, maximum, selected float32, target int, mixed bool) float32 {
+	anchor := float32(400)
+	if mixed {
+		anchor = initial
+	}
+	return max(minimum, min(maximum, selected+float32(target)-anchor))
+}

@@ -1,6 +1,7 @@
-HD2 Font Maker 2.2.7-test8 native source
+HD2 Font Maker 2.2.8-preview.1 native source
 =========================================
 
+Version 2.2.8-preview.1 supports explicit cross-family source and adaptation choices for each weight row.
 Version 2.2.7-test8 is a pre-release. A slot kept original keeps its
 baked sheet as well as its font file, and the Simplified regular slot
 defaults to the 500 row.

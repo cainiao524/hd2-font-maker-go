@@ -31,22 +31,11 @@ func (s *buildState) fallbackKey(original, custom *inventory.Face) string {
 	return custom.Digest
 }
 
-func (s *buildState) styles(raw []byte, axes []axis, pixelGrid bool) error {
+func (s *buildState) styles() error {
 	type request struct {
-		key, method        string
-		axes               map[string]float32
-		weight             int
-		prepare, emphasize bool
-		// source is the family face used for this weight; emphasis is the
-		// weight passed to Style when that face still needs emboldening.
-		source   *inventory.Face
-		emphasis int
-	}
-	var wght *axis
-	for i := range axes {
-		if axes[i].Tag == "wght" {
-			wght = &axes[i]
-		}
+		key    string
+		weight int
+		plan   sourcePlan
 	}
 	requests := make([]request, len(s.templates))
 	indices := make(map[string]int)
@@ -56,77 +45,17 @@ func (s *buildState) styles(raw []byte, axes []axis, pixelGrid bool) error {
 	}
 	var jobs []func(context.Context) (styledFace, error)
 	for i, original := range s.templates {
-		r := request{axes: cloneAxes(s.options.Axes), weight: int(original.Weight), method: "authored_static"}
-		if len(axes) > 0 {
-			r.method = "native_variable"
-		}
-		if s.options.MatchWeights && wght != nil {
-			value, ok := r.axes["wght"]
-			if !ok {
-				value = wght.Default
-			}
-			r.axes["wght"] = max(wght.Min, min(wght.Max, value+float32(r.weight-400)))
-			r.prepare = true
-		} else if s.options.MatchWeights && len(s.family) > 1 {
-			r.source, r.emphasis = s.pickFace(r.weight)
-			r.method = "family_face"
-			if r.emphasis > 0 {
-				r.emphasize = true
-				r.method = "family_synthetic_emphasis"
-			}
-		} else if s.options.MatchWeights {
-			r.emphasis, r.method = inventory.SingleFontEmphasis(s.options.SingleFontWeight, r.weight, s.options.WeightFaces)
-			if r.emphasis != 0 {
-				r.emphasize = true
-			}
-		}
-		r.key = jobKey(r.axes, r.prepare, r.emphasize, pixelGrid, s.options.ProcessOutlines)
-		if r.emphasize {
-			r.key = jobKey(r.key, r.weight)
-		}
-		if r.source != nil {
-			r.key = jobKey(r.key, r.source.Digest, r.emphasis, s.familyPixel[r.source.Digest])
-		}
+		weight := int(original.Weight)
+		plan := s.planWeight(s.sources, weight, s.options.SingleFontWeight, s.options.WeightFaces, s.options.RawWeights, -1)
+		r := request{weight: weight, plan: plan, key: jobKey(plan.source.identity, plan.coords, plan.instance, plan.emphasis, plan.source.pixel)}
 		requests[i] = r
 		if _, ok := indices[r.key]; ok {
 			continue
 		}
 		indices[r.key] = len(jobs)
 		jobs = append(jobs, func(ctx context.Context) (styledFace, error) {
-			var data []byte
-			var err error
-			fallbacks := 0
-			switch {
-			case r.prepare:
-				data, err = s.ops.Prepare(ctx, raw, uint32(s.options.FaceIndex), r.axes, s.options.ProcessOutlines)
-			case r.emphasize && r.source != nil:
-				data, fallbacks, err = s.ops.Style(ctx, r.source.Data, r.emphasis, s.familyPixel[r.source.Digest], s.options.ProcessOutlines)
-			case r.emphasize:
-				passed := r.emphasis
-				if passed == 0 {
-					passed = r.weight
-				}
-				data, fallbacks, err = s.ops.Style(ctx, s.base.Data, passed, pixelGrid, s.options.ProcessOutlines)
-			case r.source != nil:
-				return styledFace{r.source, 0}, nil
-			default:
-				return styledFace{s.base, 0}, nil
-			}
-			if err != nil {
-				return styledFace{}, err
-			}
-			face, err := inventory.InspectFace(data)
-			if err != nil {
-				return styledFace{}, err
-			}
-			required := s.base.Chars
-			if r.source != nil {
-				required = r.source.Chars
-			}
-			if err = hasCoverage(face, required, "weight styling"); err != nil {
-				return styledFace{}, err
-			}
-			return styledFace{face, fallbacks}, nil
+			face, fallbacks, err := s.renderWeight(ctx, plan)
+			return styledFace{face, fallbacks}, err
 		})
 	}
 	results, err := runJobs(s.ctx, jobs, s.options.Workers, s.stage("Preparing font weights"))
@@ -152,8 +81,8 @@ func (s *buildState) styles(raw []byte, axes []axis, pixelGrid bool) error {
 			totalFallbacks += styled.fallbacks
 		}
 		s.report.StyleAdaptation = append(s.report.StyleAdaptation, StyleReport{
-			TargetWeight: r.weight, Method: r.method, Axes: r.axes, Mode: mode,
-			ProcessOutlines: s.options.ProcessOutlines, PixelGrid: pixelGrid,
+			TargetWeight: r.weight, Method: r.plan.method, Axes: r.plan.coords, Mode: mode,
+			ProcessOutlines: s.options.ProcessOutlines, PixelGrid: r.plan.source.pixel,
 			SourceSHA256: face.Digest, SourceName: face.Name,
 			OriginalName: original.Name, OriginalSHA256: original.Digest, Group: original.Group,
 			SyntheticFallbacks: styled.fallbacks,
@@ -188,11 +117,11 @@ func (s *buildState) styles(raw []byte, axes []axis, pixelGrid bool) error {
 	for i, original := range s.templates {
 		r := requests[i]
 		digest := s.fallbackKey(original, s.styled[original.Digest])
-		if r.source == nil || prefixed[digest] {
+		if len(s.family) < 2 || prefixed[digest] {
 			continue
 		}
 		prefixed[digest] = true
-		s.fallbacks[digest] = append(s.familyFallbacks(r.source, r.weight), s.fallbacks[digest]...)
+		s.fallbacks[digest] = append(familyFallbacks(s.family, r.plan.source.face, r.weight), s.fallbacks[digest]...)
 	}
 	return nil
 }

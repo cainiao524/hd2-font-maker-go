@@ -177,15 +177,15 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 			return mygoapp.BuildResult{}, err
 		}
 	}
-	// Only weight-matched static sources use family files. Variable sources
-	// use their own axes, even if saved settings still contain siblings.
+	// Only current explicit selections override the old unused-family rules.
 	var family []pipeline.FontFace
-	if req.MatchWeights && len(req.Font.Family) > 0 {
+	assigned := req.Font.AssignedSources()
+	if (assigned || req.MatchWeights) && len(req.Font.Family) > 0 {
 		axes, err := fontcore.VariableAxes(data, req.Font.FaceIndex)
 		if err != nil {
 			return mygoapp.BuildResult{}, err
 		}
-		if len(axes) == 0 {
+		if assigned || len(axes) == 0 {
 			if req.Font, err = b.uniqueFamily(ctx, data, req.Font); err != nil {
 				return mygoapp.BuildResult{}, err
 			}
@@ -236,6 +236,8 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 	opts.WorkDir = filepath.Join(b.userData, "Work")
 	opts.AtlasExecutable = filepath.Join(b.binDir, "vendor", "msdf-atlas-gen", "msdf-atlas-gen.exe")
 	opts.Family = family
+	opts.AssignedSources = assigned
+	opts.RawWeights = maps.Clone(req.Font.RawWeights)
 	opts.WeightFaces = maps.Clone(req.Font.WeightFaces)
 	opts.SingleFontWeight = req.Font.SingleFontWeight
 	opts.Name = strings.TrimSpace(req.ModName)
@@ -282,7 +284,7 @@ func langFonts(in map[string]mygoapp.FontSelection) map[string]pipeline.LangFont
 		for _, face := range font.Family {
 			family = append(family, pipeline.FontFace{Path: face.Path, FaceIndex: face.FaceIndex})
 		}
-		out[lang] = pipeline.LangFont{Path: font.Path, FaceIndex: font.FaceIndex, Family: family, WeightFaces: maps.Clone(font.WeightFaces), SingleFontWeight: font.SingleFontWeight}
+		out[lang] = pipeline.LangFont{Path: font.Path, FaceIndex: font.FaceIndex, Family: family, WeightFaces: maps.Clone(font.WeightFaces), RawWeights: maps.Clone(font.RawWeights), Axes: maps.Clone(font.Axes), SingleFontWeight: font.SingleFontWeight}
 	}
 	if len(out) == 0 {
 		return nil

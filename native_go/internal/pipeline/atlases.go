@@ -353,17 +353,29 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			return distance(int(original[a].Weight), int(use.Template.Weight)) < distance(int(original[b].Weight), int(use.Template.Weight))
 		})
 		// Match runtime-font fallback order: siblings fill gaps before the game.
-		original = append(s.familyFallbacks(custom, int(use.Template.Weight)), original...)
+		family := s.family
+		if own := s.langSources[use.Group]; len(own) > 0 {
+			family = nil
+			for _, src := range own {
+				family = append(family, src.face)
+			}
+		}
+		fallbacks, overridden := s.slotFallbacks[use.Archive+"/"+use.Template.Digest]
+		if !overridden {
+			fallbacks = familyFallbacks(family, custom, int(use.Template.Weight))
+		}
+		original = append(fallbacks, original...)
 		if s.atlasMode(use.Group) == "complete" {
 			original = append(original, s.fallbackChain(original)...)
 		}
 		keys := keysByArchive[use.Archive]
 		sources := effectiveSources(custom, original, keys)
+		imported := userFaces(custom, family)
 		if use.Group == "latin" {
-			sources = preferGamePunctuation(sources, gameFaces(original, custom, s.family), userFaces(custom, s.family))
+			sources = preferGamePunctuation(sources, gameFaces(original, custom, family), imported)
 		}
 		for i := range sources {
-			if _, prepared := s.familyPixel[sources[i].face.Digest]; prepared {
+			if imported[sources[i].face.Digest] {
 				// Family faces already went through custom preparation; preserve
 				// their authored spacing and avoid original-font cleanup a second time.
 				sources[i].custom = true

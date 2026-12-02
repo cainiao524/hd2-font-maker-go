@@ -21,13 +21,11 @@ func (b *Backend) preview(ctx context.Context, data []byte, req mygoapp.PreviewR
 	if err := ctx.Err(); err != nil {
 		return mygoapp.PreviewResult{}, err
 	}
-	// The preview draws one game weight row: 400 when weights are not matched,
-	// else the requested row, defaulting to the bold row shown before rows existed.
-	target := 400
-	if req.MatchWeights {
-		target = 700
-		if req.Weight > 0 {
-			target = req.Weight
+	target := req.Weight
+	if target <= 0 {
+		target = 400
+		if req.MatchWeights {
+			target = 700
 		}
 	}
 	axes, err := fontcore.VariableAxes(data, req.Font.FaceIndex)
@@ -39,9 +37,47 @@ func (b *Backend) preview(ctx context.Context, data []byte, req mygoapp.PreviewR
 	// characters the chosen face lacks, as they do in the build.
 	var fallbacks []mygoapp.FamilyFace
 	coordinates := maps.Clone(req.Font.Axes)
-	nativeWeight := false
+	baseStyle, err := inventory.DescribeStyle(data, faceIndex)
+	if err != nil {
+		return mygoapp.PreviewResult{}, err
+	}
+	members := []mygoapp.FamilyFace{{Path: req.Font.Path, FaceIndex: faceIndex, Style: faceStyle(baseStyle)}}
+	if len(req.Font.Family) > 0 && (req.Font.AssignedSources() || (req.MatchWeights && len(axes) == 0)) {
+		req.Font, err = b.uniqueFamily(ctx, data, req.Font)
+		if err != nil {
+			return mygoapp.PreviewResult{}, err
+		}
+		members = append(members, req.Font.Family...)
+	}
+	weights := make([]uint16, len(members))
+	for i, member := range members {
+		weights[i] = uint16(member.Style.Weight)
+	}
+	asDrawn := req.Font.RawWeights[inventory.WeightRow(target)]
+	index, emphasis, _ := inventory.ResolveWeight(weights, req.Font.WeightFaces, target, req.Font.SingleFontWeight, req.MatchWeights, asDrawn, len(axes) > 0)
+	for i, member := range members {
+		if i != index {
+			fallbacks = append(fallbacks, member)
+		}
+	}
+	slices.SortStableFunc(fallbacks, func(x, y mygoapp.FamilyFace) int { return abs(x.Style.Weight-target) - abs(y.Style.Weight-target) })
+	if index > 0 {
+		face := members[index]
+		data, err = readSource(ctx, face.Path)
+		if err != nil {
+			return mygoapp.PreviewResult{}, err
+		}
+		if err = verifyStoredSource(b.userData, face.Path, data); err != nil {
+			return mygoapp.PreviewResult{}, err
+		}
+		faceIndex, coordinates = face.FaceIndex, nil
+		axes, err = fontcore.VariableAxes(data, faceIndex)
+		if err != nil {
+			return mygoapp.PreviewResult{}, err
+		}
+	}
 	for _, axis := range axes {
-		if axis.Tag == "wght" && req.MatchWeights {
+		if axis.Tag == "wght" && req.MatchWeights && !asDrawn {
 			if coordinates == nil {
 				coordinates = make(map[string]float32)
 			}
@@ -49,53 +85,8 @@ func (b *Backend) preview(ctx context.Context, data []byte, req mygoapp.PreviewR
 			if !ok {
 				value = axis.Default
 			}
-			coordinates["wght"] = max(axis.Min, min(axis.Max, value+float32(target-400)))
-			nativeWeight = true
-		}
-	}
-	if req.MatchWeights && !nativeWeight {
-		if len(axes) == 0 && len(req.Font.Family) > 0 {
-			if req.Font, err = b.uniqueFamily(ctx, data, req.Font); err != nil {
-				return mygoapp.PreviewResult{}, err
-			}
-		}
-		// Choose the face as the pipeline does, so the preview matches the build.
-		style, err := inventory.DescribeStyle(data, req.Font.FaceIndex)
-		if err != nil {
-			return mygoapp.PreviewResult{}, err
-		}
-		weights := []uint16{style.Weight}
-		if len(axes) == 0 {
-			for _, face := range req.Font.Family {
-				weights = append(weights, uint16(face.Style.Weight))
-			}
-		}
-		var index int
-		index, emphasis = inventory.PickFace(weights, req.Font.WeightFaces, target)
-		if len(weights) == 1 {
-			emphasis, _ = inventory.SingleFontEmphasis(req.Font.SingleFontWeight, target, req.Font.WeightFaces)
-			index = 0
-		}
-		if len(weights) > 1 {
-			members := append([]mygoapp.FamilyFace{{Path: req.Font.Path, FaceIndex: req.Font.FaceIndex, Style: mygoapp.FaceStyle{Weight: int(style.Weight)}}}, req.Font.Family...)
-			for i, member := range members {
-				if i != index {
-					fallbacks = append(fallbacks, member)
-				}
-			}
-			slices.SortStableFunc(fallbacks, func(x, y mygoapp.FamilyFace) int {
-				return abs(x.Style.Weight-target) - abs(y.Style.Weight-target)
-			})
-		}
-		if index > 0 {
-			face := req.Font.Family[index-1]
-			if data, err = readSource(ctx, face.Path); err != nil {
-				return mygoapp.PreviewResult{}, err
-			}
-			if err := verifyStoredSource(b.userData, face.Path, data); err != nil {
-				return mygoapp.PreviewResult{}, err
-			}
-			faceIndex, coordinates = face.FaceIndex, nil
+			coordinates["wght"] = inventory.WeightCoordinate(axis.Min, axis.Default, axis.Max, value, target, len(members) > 1)
+			emphasis = 0
 		}
 	}
 	raw, err := sfntio.Parse(data, faceIndex)

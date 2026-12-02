@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	"hd2font/native/internal/archiveio"
 	"hd2font/native/internal/atlas"
 	"hd2font/native/internal/fontcore"
 	"hd2font/native/internal/inventory"
@@ -18,6 +20,174 @@ import (
 
 // Opt-in native integration uses authored synthetic outlines only. It is kept
 // separate from the parent's full saved-inventory performance benchmark.
+func TestIndependentTitleSourceChangesOnlyTitleInk(t *testing.T) {
+	if os.Getenv("HD2_NATIVE_PIPELINE_TEST") != "1" {
+		t.Skip("native font and atlas tools required")
+	}
+	inv, opts := pipelineFixture(t)
+	// Both Simplified sheets share an archive. Use their actual binding IDs
+	// with small authored fixtures so an archive-wide override cannot pass.
+	chars := []rune("?ABCDEFGH中三")
+	keys := make([]uint32, len(chars))
+	for i, cp := range chars {
+		keys[i] = uint32(cp)
+	}
+	inv.Resources = nil
+	inv.Groups["sc"] = nil
+	const bodyTexture, titleTexture = 0xf14daed0a7d38271, 0x1a87fa21dafbd90e
+	for _, slot := range []struct {
+		name                 string
+		weight               int
+		font, table, texture uint64
+	}{
+		{"M Ying Hei PRC W5", 500, 4, 0xfbb35bee675f2295, bodyTexture},
+		{"M XiangHe Hei SC Pro Bold", 700, 7, 0xe01b1c60bb279a7c, titleTexture},
+	} {
+		face := faceFixture(t, slot.name, slot.weight, chars...)
+		inv.Faces[face.Digest] = face
+		inv.Groups["sc"] = append(inv.Groups["sc"], face)
+		texture := resourceFixture(scArchive, "texture", slot.texture, textureFixture())
+		texture.Entry.GPUSize, texture.MissingParts = 20, []string{"gpu"}
+		inv.Resources = append(inv.Resources, resourceFixture(scArchive, "ttf", slot.font, wrappedFont(face), face), resourceFixture(scArchive, "font", slot.table, bakedFixture(keys)), texture)
+	}
+	widenTextures(inv, 256)
+	bin, err := filepath.Abs(filepath.Join("..", "..", "bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.BinDir, opts.AtlasExecutable = bin, filepath.Join(bin, "../../vendor/msdf-atlas-gen/msdf-atlas-gen.exe")
+	opts.Languages = []string{"sc"}
+	opts.AssignedSources = true
+	opts.WeightFaces = map[int]int{400: 0, 500: 0, 700: 1}
+	opts.SlotBind = map[string]string{}
+	opts.Workers = 1
+	for i, name := range []string{"Body Medium", "Display Medium"} {
+		raw, err := syntheticFont(name, 500, 1024, chars)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := opts.FontPath
+		if i == 1 {
+			path = filepath.Join(t.TempDir(), "display.ttf")
+			opts.Family = []FontFace{{Path: path}}
+			face, err := sfntio.Parse(raw, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := int(binary.BigEndian.Uint16(face.Tables["hhea"][34:]))
+			for i := 0; i < count; i++ {
+				binary.BigEndian.PutUint16(face.Tables["hmtx"][i*4:], 768)
+			}
+			binary.BigEndian.PutUint16(face.Tables["hhea"][10:], 768)
+			raw, err = face.Bytes()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err = os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	processor, err := fontcore.NewProcessor(bin, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer processor.Close()
+	type result struct{ body, bodyPixels, title, titlePixels []byte }
+	generate := func(rawTitle, match bool) result {
+		t.Helper()
+		opts.MatchWeights, opts.RawWeights = match, map[int]bool{700: rawTitle}
+		report, err := Build(context.Background(), inv, processor, opts, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !report.OfflineReadbackVerified {
+			t.Fatal("package verification failed")
+		}
+		expectedTitle, expectedAdvance := "Display Medium", 0.75
+		if opts.SlotBind["sc.bold"] == "500" {
+			expectedTitle, expectedAdvance = "Body Medium", 0.5
+		}
+		seen := map[string]bool{}
+		for _, use := range report.SlotUses {
+			seen[use.ID] = true
+			if use.ID == "sc.bold" && (use.FontName != expectedTitle || (use.Method == "family_synthetic_emphasis") != (match && !rawTitle && expectedTitle == "Display Medium")) {
+				t.Fatalf("title slot resolved incorrectly: %+v", use)
+			}
+			if use.ID == "sc.regular" && (use.FontName != "Body Medium" || use.Method != "family_face") {
+				t.Fatalf("body slot resolved incorrectly: %+v", use)
+			}
+		}
+		if !seen["sc.bold"] || !seen["sc.regular"] {
+			t.Fatal("missing Simplified slot report")
+		}
+		files := zipContents(t, opts.OutputZIP)
+		_, body, _, _ := savedResource(t, files, scArchive, 4)
+		_, title, _, _ := savedResource(t, files, scArchive, 7)
+		_, _, _, bodyPixels := savedResource(t, files, scArchive, bodyTexture)
+		_, _, _, titlePixels := savedResource(t, files, scArchive, titleTexture)
+		face, err := inventory.InspectFace(title[16:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if math.Abs(float64(face.Advances['A'])/float64(face.UPM)-expectedAdvance) > 0.002 {
+			t.Fatal("title resource used the wrong font's drawing metrics")
+		}
+		return result{body, bodyPixels, title, titlePixels}
+	}
+	adapted, raw := generate(false, true), generate(true, true)
+	if len(raw.titlePixels) == 0 || len(raw.bodyPixels) == 0 {
+		t.Fatal("missing atlas pixels")
+	}
+	if !bytes.Equal(raw.body, adapted.body) || !bytes.Equal(raw.bodyPixels, adapted.bodyPixels) {
+		t.Fatal("changing title adaptation altered body output")
+	}
+	if bytes.Equal(raw.title, adapted.title) || bytes.Equal(raw.titlePixels, adapted.titlePixels) {
+		t.Fatalf("automatic title adaptation: identical runtime=%v, identical atlas=%v", bytes.Equal(raw.title, adapted.title), bytes.Equal(raw.titlePixels, adapted.titlePixels))
+	}
+	opts.SlotBind["sc.bold"] = "700"
+	explicit := generate(false, true)
+	if !bytes.Equal(adapted.title, explicit.title) || !bytes.Equal(adapted.titlePixels, explicit.titlePixels) {
+		t.Fatal("explicit 700 differs from inherited 700")
+	}
+	off := generate(false, false)
+	if !bytes.Equal(raw.title, off.title) || !bytes.Equal(raw.titlePixels, off.titlePixels) {
+		t.Fatal("turning off adaptation lost the assigned title source")
+	}
+	opts.SlotBind["sc.bold"] = "500"
+	rebound := generate(false, true)
+	if !bytes.Equal(adapted.body, rebound.body) || !bytes.Equal(adapted.bodyPixels, rebound.bodyPixels) || !bytes.Equal(rebound.titlePixels, rebound.bodyPixels) {
+		t.Fatal("rebind failed to use the body row only for the title")
+	}
+	opts.SlotBind["sc.bold"] = "keep"
+	report, err := Build(context.Background(), inv, processor, opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Atlases) != 1 || report.Atlases[0].Archive != scArchive {
+		t.Fatal("keeping the title should build exactly one Simplified sheet")
+	}
+	files := zipContents(t, opts.OutputZIP)
+	main := files["Fonts/"+scArchive+".patch_0"]
+	reader, err := archiveio.NewReader(bytes.NewReader(main), uint64(len(main)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := archiveio.ReadIndex(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range index.Entries {
+		if entry.NameID == 7 || entry.NameID == titleTexture || entry.NameID == 0xe01b1c60bb279a7c {
+			t.Fatal("keep-original title was written to the output")
+		}
+	}
+	_, _, _, keptBody := savedResource(t, files, scArchive, bodyTexture)
+	if !bytes.Equal(keptBody, adapted.bodyPixels) {
+		t.Fatal("keeping the title changed the body atlas")
+	}
+}
+
 func TestNativeSyntheticBuild(t *testing.T) {
 	if os.Getenv("HD2_NATIVE_PIPELINE_TEST") != "1" {
 		t.Skip("set HD2_NATIVE_PIPELINE_TEST=1 after native processor validation")

@@ -78,6 +78,51 @@ func TestExplicitThreeWeightsPreviewUsesAuthoredFaces(t *testing.T) {
 	}
 }
 
+func TestTitlePreviewUsesAssignedStaticOrVariableSource(t *testing.T) {
+	b := testBackend(t)
+	ctx := context.Background()
+	body := fontFile(t, goregular.TTF, "body.ttf")
+	_, variable := mixedFamily(t)
+	medium, err := sfntio.Parse(gomedium.TTF, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary.BigEndian.PutUint16(medium.Tables["OS/2"][4:], 500)
+	mediumBytes, err := medium.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{fontFile(t, mediumBytes, "title.ttf"), variable} {
+		info, err := b.InspectFont(ctx, title)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selection := mygoapp.FontSelection{Path: body, Family: []mygoapp.FamilyFace{{Path: info.Path, Style: info.Faces[0].Style}}, WeightFaces: map[int]int{400: 0, 500: 0, 700: 1}}
+		render := func(selection mygoapp.FontSelection, match bool) []byte {
+			t.Helper()
+			res, err := b.Preview(ctx, mygoapp.PreviewRequest{Font: selection, Weight: 700, MatchWeights: match, Text: "A", Width: 400, Height: 160})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			if err := png.Encode(&output, res.Image); err != nil {
+				t.Fatal(err)
+			}
+			return output.Bytes()
+		}
+		adapted := render(selection, true)
+		single := mygoapp.FontSelection{Path: info.Path, SingleFontWeight: 500}
+		if !bytes.Equal(adapted, render(single, true)) {
+			t.Fatal("mixed preview did not adapt the selected title font", title)
+		}
+		selection.RawWeights = map[int]bool{700: true}
+		asDrawn := render(single, false)
+		if bytes.Equal(adapted, asDrawn) || !bytes.Equal(asDrawn, render(selection, true)) || !bytes.Equal(asDrawn, render(selection, false)) {
+			t.Fatal("mixed preview lost the title source or its raw drawing", title)
+		}
+	}
+}
+
 func TestImportDoesNotDiscoverNeighboringCopies(t *testing.T) {
 	bold, _ := mixedFamily(t)
 	for _, name := range []string{"b-regular.ttf", "c-bold.ttf"} {

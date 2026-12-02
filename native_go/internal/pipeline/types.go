@@ -27,12 +27,11 @@ type Options struct {
 	ZIPLevel int
 	// AtlasExecutable overrides the bundled native msdf-atlas-gen path.
 	AtlasExecutable string
-	// Family lists other static faces of the source's family. With
-	// MatchWeights each game weight uses the closest face (inventory.PickWeight)
-	// and missing glyphs come from the other faces before the game's. Empty
-	// keeps the single-source path (inventory.SingleFontEmphasis); variable
-	// fonts ignore it.
-	Family []FontFace
+	// Family lists other source faces. Explicit imports can mix font families
+	// and variable fonts. Legacy auto-discovered families still require matching.
+	Family          []FontFace
+	AssignedSources bool
+	RawWeights      map[int]bool
 	// WeightFaces pins the face of a weight row (inventory.WeightRow): 0 is the
 	// source, 1.. index Family, and -1 asks for synthetic emphasis of the source.
 	WeightFaces map[int]int
@@ -75,6 +74,8 @@ type LangFont struct {
 	FaceIndex        int
 	Family           []FontFace
 	WeightFaces      map[int]int
+	RawWeights       map[int]bool
+	Axes             map[string]float32
 	SingleFontWeight int
 }
 
@@ -130,6 +131,8 @@ type SlotUse struct {
 	Source   string `json:"source"`
 	Kept     bool   `json:"kept"`
 	Label    string `json:"label"`
+	FontName string `json:"font_name,omitempty"`
+	Method   string `json:"method,omitempty"`
 }
 
 type StyleReport struct {

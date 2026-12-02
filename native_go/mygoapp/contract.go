@@ -64,13 +64,19 @@ type FontSelection struct {
 	// Axes are OpenType design coordinates, shared by preview and generation.
 	// Missing values mean the font's own defaults.
 	Axes map[string]float32 `json:"axes,omitempty"`
-	// Family lists the other static faces of the selected face's family, and
-	// WeightFaces pins weight rows (see pipeline.Options).
+	// Family lists other imported faces. WeightFaces pins each row's source.
 	Family      []FamilyFace `json:"family,omitempty"`
 	WeightFaces map[int]int  `json:"weight_faces,omitempty"`
+	RawWeights  map[int]bool `json:"raw_weights,omitempty"`
 	// SingleFontWeight assigns a lone static face to 400, 500, or 700.
 	// Zero means Medium (500); family faces and variable axes ignore it.
 	SingleFontWeight int `json:"single_font_weight,omitempty"`
+}
+
+// AssignedSources distinguishes explicit selections from stale automatically
+// discovered siblings in older settings.
+func (font FontSelection) AssignedSources() bool {
+	return len(font.Family) > 0 && (len(font.SelectedFiles) > 1 || len(font.WeightFaces) > 0)
 }
 
 type BuildRequest struct {
