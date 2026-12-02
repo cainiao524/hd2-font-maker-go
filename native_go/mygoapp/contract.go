@@ -173,7 +173,7 @@ type BuildResult struct {
 type Options struct {
 	Backend      Backend
 	SettingsPath string
-	// SessionOnly disables persistence and implicit output selection.
+	// SessionOnly disables persistence and suggests a new ZIP beside the executable.
 	SessionOnly bool
 	Locale      string
 	InitialFont string

@@ -156,7 +156,7 @@ func (a *application) header(c *ui.Context, narrow bool, pad float32) {
 		})
 		ui.Text(c, a.t("app.title")).FontWeight(900).FontSize(16).SingleLine().Shrink(1).MinWidth(0)
 		if !narrow {
-			label := ui.Text(c, DisplayVersion).FontSize(12).TextColor(cMuted).SingleLine()
+			label := ui.Text(c, Version).FontSize(12).TextColor(cMuted).SingleLine()
 			if a.settingsPath == "" {
 				label.Tooltip(a.t("session.only"))
 			}
@@ -181,7 +181,7 @@ func (a *application) header(c *ui.Context, narrow bool, pad float32) {
 						a.settings.ModName, a.lastAutoMod = a.autoModName(), a.autoModName()
 					}
 					if a.window != nil {
-						a.window.SetTitle(a.t("app.title") + " " + DisplayVersion)
+						a.window.SetTitle(a.t("app.title") + " " + Version)
 					}
 					a.changed(false)
 				}
@@ -581,7 +581,11 @@ func (a *application) steps(c *ui.Context, cols int) {
 func (a *application) pathField(c *ui.Context, key, label string, value *string, icon string, action func(), hot bool) {
 	ui.Row(c.Key(key + "-field")).Gap(6).Children(func() {
 		if ui.TextInput(c.Key(key), value).Label(label).Grow(1).MinWidth(0).Height(38).Disabled(a.busy).Changed() {
-			a.changed(false)
+			if value == &a.settings.OutputZIP {
+				a.setManualOutput(*value)
+			} else {
+				a.changed(false)
+			}
 		}
 		iconButton(c, key+"-browse", a.t("browse"), icon, hot).Disabled(a.busy).OnClick(action)
 	})

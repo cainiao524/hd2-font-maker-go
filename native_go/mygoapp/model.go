@@ -17,6 +17,7 @@ import (
 type application struct {
 	settings       Settings
 	settingsPath   string
+	autoOutputDir  string // set only while the session uses the suggested ZIP name
 	backend        Backend
 	canGenerate    bool
 	demo           bool
@@ -126,6 +127,16 @@ func newApplication(opts Options) (*application, error) {
 	}
 	if loadErr != nil {
 		a.setError("error.failed", loadErr)
+	}
+	if opts.SessionOnly {
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		a.autoOutputDir = filepath.Dir(exe)
+		if err := a.refreshOutput(); err != nil {
+			a.setError("error.output_zip", err)
+		}
 	}
 	return a, nil
 }
@@ -505,6 +516,10 @@ func (a *application) generate() {
 		a.setError("error.no_font", nil)
 		return
 	}
+	if err := a.refreshOutput(); err != nil {
+		a.setError("error.output_zip", err)
+		return
+	}
 	req := a.settings.BuildRequest
 	req.Languages = slices.Clone(req.Languages)
 	req.Font.Axes = maps.Clone(req.Font.Axes)
@@ -566,6 +581,9 @@ func (a *application) generate() {
 			a.progress = Progress{Stage: "done", Fraction: 1}
 			a.statusKey = "status.complete"
 			a.notice = "stage.done"
+			if err := a.refreshOutput(); err != nil {
+				a.setError("error.output_zip", err)
+			}
 			a.save()
 			a.done = true
 		})
@@ -623,8 +641,7 @@ func (a *application) chooseOutput() {
 		if filepath.Ext(path) == "" {
 			path += ".zip"
 		}
-		a.settings.OutputZIP = path
-		a.changed(false)
+		a.setManualOutput(path)
 	}
 }
 
@@ -653,7 +670,7 @@ func Run(opts Options) error {
 		if h == 0 {
 			h = 860
 		}
-		a.window = mygo.NewWindow(mygo.WindowOptions{Title: a.t("app.title") + " " + DisplayVersion, Width: w, Height: h,
+		a.window = mygo.NewWindow(mygo.WindowOptions{Title: a.t("app.title") + " " + Version, Width: w, Height: h,
 			MinWidth: 540, MinHeight: 520, Content: ui.View(a.view)})
 		a.wake = a.window.Invalidate
 		// The window keeps the default icon if the PNG cannot be used.
