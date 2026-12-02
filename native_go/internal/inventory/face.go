@@ -46,6 +46,7 @@ func GroupFor(name string) string {
 		{"tc", []string{"xianghe hei tc", "xiangheheitc", "mjngaihk"}},
 		{"jp", []string{"kakumin", "folkpro", "folk pro"}},
 		{"ko", []string{"yoon", "core sans", "coresans"}},
+		{"ru", []string{"supermolot"}},
 		{"arabic", []string{"arabic"}}, {"bengali", []string{"bengali"}},
 		{"devanagari", []string{"devanagari"}}, {"thai", []string{"thai"}},
 		{"emoji", []string{"emoji"}}, {"special", []string{"steelworks", "illuminate", "cyborg"}},

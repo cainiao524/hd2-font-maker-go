@@ -4,18 +4,7 @@ package inventory
 // manual row choices to the surviving face. Equal weights alone are not
 // duplicates: different drawings or character coverage must remain available.
 func UniqueFaces(keys []string, pins map[int]int) ([]int, map[int]int) {
-	seen := make(map[string]int)
-	indices := make([]int, len(keys))
-	var keep []int
-	for i, key := range keys {
-		index, ok := seen[key]
-		if !ok {
-			index = len(keep)
-			seen[key] = index
-			keep = append(keep, i)
-		}
-		indices[i] = index
-	}
+	keep, indices := FaceIndexes(keys)
 	if len(keep) == len(keys) {
 		return keep, pins
 	}
@@ -33,4 +22,20 @@ func UniqueFaces(keys []string, pins map[int]int) ([]int, map[int]int) {
 		remapped[target] = index
 	}
 	return keep, remapped
+}
+
+// FaceIndexes maps every original member to its surviving content identity.
+func FaceIndexes(keys []string) (keep, indices []int) {
+	seen := make(map[string]int)
+	indices = make([]int, len(keys))
+	for i, key := range keys {
+		index, ok := seen[key]
+		if !ok {
+			index = len(keep)
+			seen[key] = index
+			keep = append(keep, i)
+		}
+		indices[i] = index
+	}
+	return keep, indices
 }

@@ -10,6 +10,7 @@ import (
 	"image/draw"
 	"image/png"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +26,7 @@ import (
 // Sources are ordered by priority; the first source containing a rune wins.
 // Include '?' in a source's Charset if the prepared font supports it.
 type Source struct {
+	Data     []byte // prepared bytes for the in-process generator
 	FontPath string
 	Charset  []rune
 	Name     string
@@ -45,7 +47,16 @@ type Options struct {
 	// Leave false for diagnostic consumers that need the encoded PNG.
 	RawPixels bool
 	// Threads zero uses max(1, min(16, NumCPU()-2)).
-	Threads  int
+	Threads int
+	// MaxWidth caps an automatic sheet. Zero uses MaxAtlasWidth. Ignored when
+	// Width is set, because the sheet then uses the original game width.
+	MaxWidth int
+	// Width and Height start the sheet at the original texture size. Height
+	// increases, including to a non-power-of-two, until the glyphs fit; the
+	// game loads those tall sheets. Only past the 16384 px height limit does
+	// the width double.
+	Width    int
+	Height   int
 	Progress func(string)
 }
 
@@ -67,9 +78,11 @@ type Result struct {
 	PNG []byte
 	// Image and Pixels contain the base level in straight (non-premultiplied)
 	// RGBA8. Pixels aliases Image.Pix; TexturePixels builds the full mip chain.
-	Image    *image.NRGBA
-	Pixels   []byte
-	Glyphs   map[rune]Glyph
+	Image  *image.NRGBA
+	Pixels []byte
+	Glyphs map[rune]Glyph
+	// Kerning advances are in ems, matching Glyph.Advance.
+	Kerning  []Kerning
 	Metadata []byte
 	Report   Report
 }
@@ -105,9 +118,10 @@ func removeWorkDir(path string) {
 }
 
 // Generate invokes msdf-atlas-gen directly, without a shell or Python runtime.
-// It always generates 32px MTSDF, range 8, top origin, power-of-two rectangles,
-// aligned pixels, and no kerning. Font preparation and caching belong to callers.
-func Generate(ctx context.Context, sources []Source, opts Options) (*Result, error) {
+// It always generates 32px MTSDF, range 8, top origin, 2 px of glyph padding,
+// 1 px of outer padding, and power-of-two rectangles no wider than MaxAtlasWidth.
+// Kerning pairs are kept. Font preparation and caching belong to callers.
+func generateExternal(ctx context.Context, sources []Source, opts Options) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -188,12 +202,149 @@ func Generate(ctx context.Context, sources []Source, opts Options) (*Result, err
 		format = "rgba"
 		args = append(args, "-format", format)
 	}
-	imagePath, metaPath := filepath.Join(work, "atlas."+format), filepath.Join(work, "atlas.json")
-	args = append(args, "-type", "mtsdf", "-size", "32", "-pxrange", "8", "-potr", "-yorigin", "top", "-nokerning", "-pxalign", "on",
-		"-imageout", filepath.Base(imagePath), "-json", filepath.Base(metaPath), "-threads", strconv.Itoa(threads))
+	imageName, metaName := "atlas."+format, "atlas.json"
+	args = append(args, "-type", "mtsdf", "-size", strconv.Itoa(EmSize), "-pxrange", strconv.Itoa(PixelRange),
+		"-pxpadding", strconv.Itoa(GlyphPadding), "-outerpxpadding", strconv.Itoa(OuterPadding),
+		"-yorigin", "top", "-pxalign", "on",
+		"-imageout", imageName, "-json", metaName, "-threads", strconv.Itoa(threads))
 	if opts.Progress != nil {
 		opts.Progress(fmt.Sprintf("Generating atlas: %d glyphs / %d threads", len(expected), threads))
 	}
+	decode := decodeResult
+	if opts.RawPixels {
+		decode = decodeRawResult
+	}
+	run := func(width, height int) (*Result, error) {
+		cmdArgs := append([]string{}, args...)
+		if width == 0 {
+			cmdArgs = append(cmdArgs, "-potr")
+		} else {
+			cmdArgs = append(cmdArgs, "-dimensions", strconv.Itoa(width), strconv.Itoa(height))
+		}
+		meta, data, err := runAtlas(ctx, executable, work, cmdArgs)
+		if err != nil {
+			return nil, err
+		}
+		result, err := decode(data, meta, expected)
+		if err != nil {
+			return nil, err
+		}
+		result.Report = report
+		return result, nil
+	}
+	return fitSheet(run, opts)
+}
+func fitSheet(run func(width, height int) (*Result, error), opts Options) (*Result, error) {
+	if opts.Width > 0 {
+		return growHeight(run, opts.Width, opts.Height)
+	}
+	maxWidth := opts.MaxWidth
+	if maxWidth <= 0 || maxWidth > MaxAtlasWidth {
+		maxWidth = MaxAtlasWidth
+	}
+	result, err := run(0, 0)
+	if err != nil {
+		return nil, err
+	}
+	if result.Image.Bounds().Dx() <= maxWidth {
+		return result, nil
+	}
+	heights := tallerHeights(result.Image.Bounds().Dx(), result.Image.Bounds().Dy(), maxWidth)
+	var last error
+	for _, height := range heights {
+		constrained, err := run(maxWidth, height)
+		if err == nil {
+			if constrained.Image.Bounds().Dx() > maxWidth {
+				return nil, fmt.Errorf("atlas stayed %d px wide after the %d px cap", constrained.Image.Bounds().Dx(), maxWidth)
+			}
+			return constrained, nil
+		}
+		last = err
+		if !packFailed(err) {
+			return nil, err
+		}
+	}
+	if last == nil {
+		last = fmt.Errorf("no taller power-of-two height fits a %d px width", maxWidth)
+	}
+	return nil, last
+}
+
+// maxSheetSide is the largest texture side the generator is asked for.
+const maxSheetSide = 16384
+
+// growHeight keeps the original width and lengthens the sheet until the glyphs
+// fit. The added height is not forced to a power of two. A sheet that would
+// pass maxSheetSide in height doubles its width and starts over at the
+// original height instead.
+func growHeight(run func(width, height int) (*Result, error), width, height int) (*Result, error) {
+	if width < 1 || width > maxSheetSide {
+		return nil, fmt.Errorf("atlas width %d is not usable", width)
+	}
+	if height < 1 {
+		height = width
+	}
+	start := height
+	var last error
+	for attempt := 0; attempt < 80; attempt++ {
+		if height > maxSheetSide {
+			if width*2 > maxSheetSide {
+				break
+			}
+			width, height = width*2, start
+		}
+		result, err := run(width, height)
+		if err == nil {
+			if got := result.Image.Bounds().Dx(); got != width {
+				return nil, fmt.Errorf("atlas width %d does not match the requested %d", got, width)
+			}
+			return result, nil
+		}
+		last = err
+		if !packFailed(err) {
+			return nil, err
+		}
+		step := height / 2
+		if step < 32 {
+			step = 32
+		}
+		height += step
+	}
+	if last == nil {
+		last = fmt.Errorf("glyphs do not fit in width %d", width)
+	}
+	return nil, last
+}
+
+func tallerHeights(width, height, maxWidth int) []int {
+	if width < 1 || height < 1 || maxWidth < 1 {
+		return nil
+	}
+	area := width * height
+	h := 1
+	for h < height || h*maxWidth < area {
+		if h > 16384/2 {
+			return nil
+		}
+		h *= 2
+	}
+	var out []int
+	for h <= 16384 {
+		out = append(out, h)
+		h *= 2
+	}
+	return out
+}
+
+func packFailed(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := err.Error()
+	return strings.Contains(text, "Failed to pack") || strings.Contains(text, "Could not fit")
+}
+
+func runAtlas(ctx context.Context, executable, work string, args []string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.Dir = work
 	configureProcess(cmd)
@@ -201,32 +352,29 @@ func Generate(ctx context.Context, sources []Source, opts Options) (*Result, err
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("atlas generation: %w", ctx.Err())
+			return nil, nil, fmt.Errorf("atlas generation: %w", ctx.Err())
 		}
-		detail := stderr.String()
-		if detail == "" {
-			detail = stdout.String()
+		detail := strings.TrimSpace(stdout.String() + "\n" + stderr.String())
+		return nil, nil, fmt.Errorf("atlas generation failed: %w: %s", err, detail)
+	}
+	metaName, imageName := "atlas.json", "atlas.png"
+	for i, arg := range args {
+		if arg == "-json" && i+1 < len(args) {
+			metaName = args[i+1]
 		}
-		return nil, fmt.Errorf("atlas generation failed: %w: %s", err, detail)
+		if arg == "-imageout" && i+1 < len(args) {
+			imageName = args[i+1]
+		}
 	}
-	meta, err := os.ReadFile(metaPath)
+	meta, err := os.ReadFile(filepath.Join(work, metaName))
 	if err != nil {
-		return nil, fmt.Errorf("read generated glyph metadata: %w", err)
+		return nil, nil, fmt.Errorf("read generated glyph metadata: %w", err)
 	}
-	data, err := os.ReadFile(imagePath)
+	data, err := os.ReadFile(filepath.Join(work, imageName))
 	if err != nil {
-		return nil, fmt.Errorf("read generated atlas %s: %w", strings.ToUpper(format), err)
+		return nil, nil, fmt.Errorf("read generated atlas: %w", err)
 	}
-	decode := decodeResult
-	if opts.RawPixels {
-		decode = decodeRawResult
-	}
-	result, err := decode(data, meta, expected)
-	if err != nil {
-		return nil, err
-	}
-	result.Report = report
-	return result, nil
+	return meta, data, nil
 }
 
 func copyPreparedFont(source, destination string) error {
@@ -288,7 +436,7 @@ func selectSources(sources []Source, keys []rune) ([]Source, []rune, error) {
 		if len(chars) == 0 {
 			continue
 		}
-		if source.FontPath == "" {
+		if source.FontPath == "" && len(source.Data) == 0 {
 			return nil, nil, fmt.Errorf("prepared source font path is empty")
 		}
 		slices.Sort(chars)
@@ -321,9 +469,11 @@ func decodeAtlasResult(data, metadata []byte, expected map[rune]bool, rawPixels 
 			Width         int     `json:"width"`
 			Height        int     `json:"height"`
 		} `json:"atlas"`
-		Glyphs   []Glyph `json:"glyphs"`
+		Glyphs   []Glyph    `json:"glyphs"`
+		Kerning  []kernJSON `json:"kerning"`
 		Variants []struct {
-			Glyphs []Glyph `json:"glyphs"`
+			Glyphs  []Glyph    `json:"glyphs"`
+			Kerning []kernJSON `json:"kerning"`
 		} `json:"variants"`
 	}
 	if err := json.Unmarshal(metadata, &doc); err != nil {
@@ -361,6 +511,25 @@ func decodeAtlasResult(data, metadata []byte, expected map[rune]bool, rawPixels 
 			return nil, fmt.Errorf("generator omitted supported glyph U+%04X", cp)
 		}
 	}
+	seenKern := make(map[[2]uint32]bool)
+	var kerns []Kerning
+	addKern := func(list []kernJSON) {
+		for _, pair := range list {
+			if pair.Advance == 0 || math.IsNaN(pair.Advance) || math.IsInf(pair.Advance, 0) {
+				continue
+			}
+			id := [2]uint32{pair.Unicode1, pair.Unicode2}
+			if seenKern[id] {
+				continue
+			}
+			seenKern[id] = true
+			kerns = append(kerns, Kerning{Left: pair.Unicode1, Right: pair.Unicode2, Advance: pair.Advance})
+		}
+	}
+	addKern(doc.Kerning)
+	for _, variant := range doc.Variants {
+		addKern(variant.Kerning)
+	}
 	if _, ok := glyphs['?']; !ok {
 		if _, square := glyphs[0x25a1]; !square {
 			return nil, fmt.Errorf("missing default '?' glyph")
@@ -371,7 +540,7 @@ func decodeAtlasResult(data, metadata []byte, expected map[rune]bool, rawPixels 
 		if err != nil {
 			return nil, err
 		}
-		return &Result{Image: img, Pixels: img.Pix, Glyphs: glyphs, Metadata: metadata}, nil
+		return &Result{Image: img, Pixels: img.Pix, Glyphs: glyphs, Kerning: kerns, Metadata: metadata}, nil
 	}
 	decoded, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
@@ -386,7 +555,13 @@ func decodeAtlasResult(data, metadata []byte, expected map[rune]bool, rawPixels 
 		img = image.NewNRGBA(image.Rect(0, 0, w, h))
 		draw.Draw(img, img.Bounds(), decoded, decoded.Bounds().Min, draw.Src)
 	}
-	return &Result{PNG: data, Image: img, Pixels: img.Pix, Glyphs: glyphs, Metadata: metadata}, nil
+	return &Result{PNG: data, Image: img, Pixels: img.Pix, Glyphs: glyphs, Kerning: kerns, Metadata: metadata}, nil
+}
+
+type kernJSON struct {
+	Unicode1 uint32  `json:"unicode1"`
+	Unicode2 uint32  `json:"unicode2"`
+	Advance  float64 `json:"advance"`
 }
 
 func decodeRGBA(data []byte, width, height int) (*image.NRGBA, error) {

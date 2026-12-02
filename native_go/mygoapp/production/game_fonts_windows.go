@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"hd2font/native/internal/pipeline"
 	"hd2font/native/mygoapp"
 )
 
@@ -31,16 +33,32 @@ func (b *Backend) GameFonts(ctx context.Context, folder string) ([]mygoapp.GameF
 		return nil, err
 	}
 	fonts := make(map[string][]byte)
+	slots := map[string][]string{}
+	for _, r := range inv.Resources {
+		for _, f := range r.Faces {
+			if f == nil || f.Group == "emoji" || f.Group == "special" {
+				continue
+			}
+			id := pipeline.GameSlotID(r.Archive, f)
+			if !slices.Contains(slots[f.Digest], id) {
+				slots[f.Digest] = append(slots[f.Digest], id)
+			}
+		}
+	}
 	var list []mygoapp.GameFont
 	for _, face := range inv.OrderedFaces() {
-		if face.Group != "latin" && face.Name != "Steelworks for HELLDIVERS 2" {
+		if !slices.Contains([]string{"latin", "ru", "sc", "tc", "jp", "ko"}, face.Group) && face.Name != "Steelworks for HELLDIVERS 2" {
 			continue
 		}
 		fonts[face.Digest] = bytes.Clone(face.Data)
-		list = append(list, mygoapp.GameFont{ID: face.Digest, Name: face.Name})
+		ids := slots[face.Digest]
+		if len(ids) == 0 {
+			ids = []string{pipeline.GameSlotID("", face)}
+		}
+		list = append(list, mygoapp.GameFont{ID: face.Digest, Name: face.Name, Slots: ids, Weight: int(face.Weight)})
 	}
 	if len(list) == 0 {
-		return nil, errors.New("no original English fonts found in the game")
+		return nil, errors.New("no original game fonts found")
 	}
 	sort.SliceStable(list, func(i, j int) bool {
 		return list[i].Name == "Steelworks for HELLDIVERS 2" && list[j].Name != "Steelworks for HELLDIVERS 2"

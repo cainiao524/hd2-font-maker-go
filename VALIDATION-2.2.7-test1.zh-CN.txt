@@ -1,0 +1,27 @@
+HD2 Font Maker 2.2.7-test1 验证记录
+验证日期：2026-12-01
+
+本版内容
+- 图集宽度上限 2048。自然排布更宽时改为加高，不再把西文或俄文图集做到 4096 宽。
+- 字形间距为 2 像素，图集外缘留 1 像素，避免字形贴边，也避免 mip 上的白点。
+- 不再传入 -nokerning。字距按 12 字节写入烘焙表：左字符、右字符、像素调整量。
+- U+00A0 的字宽等于用户字体 U+0020 的字宽。
+- 西文和俄文图集里，用户字体的全角标点 ‘’“”—–…·×°¢£¤¥ 改用游戏原来的比例字形。用户字体已是比例宽度，或游戏字体没有该字时，仍用用户字体。
+- 只选简体中文不再自动替换西文字体和西文、俄文图集。简体备用槽位仍会替换。繁体、日文、韩文仍带西文组。
+- 没选西文时，不会把简繁烘焙字表并集塞进西文或俄文图集。
+
+测试与构建
+- 本轮不在真实 Windows 上。使用 Linux 上的 Go 1.27.4，CGO_ENABLED=0，交叉编译 Windows amd64 测试程序，并用 Wine 9.0 执行。范围与 test.ps1 相同：native_go 的 go test ./... 与 go vet ./...，以及 mygoapp、production、cmd/hd2font-mygo 的测试、vet 和 HD2FontMaker.exe 构建。
+- go test -json 的测试事件：通过 717，跳过 19，失败 0。
+- native_go：通过 634，跳过 16。跳过的是默认不运行的私有字体和 fontTools/Pillow oracle。
+- mygoapp 三个包：通过 83，跳过 3，分别是 TestRealVariableFontPreview、TestSinglePreviewLocales、production.TestLocalOriginalGameFonts。
+- 两个模块的 go vet 都没有输出。
+- go version -m 读到的 EXE 为 go1.27.4、github.com/egoist/mygo v0.9.1、GOOS=windows、GOARCH=amd64、CGO_ENABLED=0、trimpath。文件版本为 2.2.7.0，产品版本字符串为 2.2.7-test1。
+
+未验证与仍然存在的问题
+- 没有在真实 Windows 桌面启动 HD2FontMaker.exe，没有操作文件对话框，没有安装 Mod，没有确认游戏内显示。
+- 字距记录的字段顺序没有用带真实字距的游戏原表核对。生成器给出的是 unicode1、unicode2 和 em 单位的 advance，写入时换成像素。
+- 日文图集仍不含繁体字形。运行时容器只替换所选语言组的槽位；分析中的备用包 c033eb077acffb69 若只有一个槽属于日文，其余槽保持原样。本版没有改这个行为。
+- 繁体、日文、韩文的语言项仍会带上西文组。「简+繁」预设因此仍会替换西文。
+- 预览里的中日韩文字没有用包含这些字形的真实字体验证。
+- 单个字形的原生轮廓运算失败仍按 2.2.1 回退该字形并继续。无法安全回退的字体结构错误仍会失败。

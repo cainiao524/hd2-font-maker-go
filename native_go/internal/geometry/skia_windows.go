@@ -4,10 +4,9 @@ package geometry
 
 import (
 	"fmt"
-	"path/filepath"
+	"hd2font/native/internal/nativelib"
 	"runtime"
 	"sync"
-	"syscall"
 	"unsafe"
 )
 
@@ -20,22 +19,18 @@ type Options struct {
 
 type Engine struct {
 	mu            sync.RWMutex
-	skia, bridge  *syscall.DLL
-	process, free *syscall.Proc
+	skia, bridge  *nativelib.Module
+	process, free *nativelib.Proc
 }
 
 // Open loads only the two explicitly supplied native libraries. The caller
 // retains the engine for an entire job, allowing concurrent independent glyphs.
 func Open(directory string) (*Engine, error) {
-	directory, err := filepath.Abs(directory)
-	if err != nil {
-		return nil, err
-	}
-	skia, err := syscall.LoadDLL(filepath.Join(directory, "skia.dll"))
+	skia, err := nativelib.Open(directory, "skia.dll")
 	if err != nil {
 		return nil, fmt.Errorf("load native Skia: %w", err)
 	}
-	bridge, err := syscall.LoadDLL(filepath.Join(directory, "hd2skia.dll"))
+	bridge, err := nativelib.Open(directory, "hd2skia.dll")
 	if err != nil {
 		skia.Release()
 		return nil, fmt.Errorf("load native geometry bridge: %w", err)

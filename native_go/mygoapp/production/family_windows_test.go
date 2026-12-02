@@ -78,6 +78,51 @@ func TestExplicitThreeWeightsPreviewUsesAuthoredFaces(t *testing.T) {
 	}
 }
 
+func TestTitlePreviewUsesAssignedStaticOrVariableSource(t *testing.T) {
+	b := testBackend(t)
+	ctx := context.Background()
+	body := fontFile(t, goregular.TTF, "body.ttf")
+	_, variable := mixedFamily(t)
+	medium, err := sfntio.Parse(gomedium.TTF, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary.BigEndian.PutUint16(medium.Tables["OS/2"][4:], 500)
+	mediumBytes, err := medium.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{fontFile(t, mediumBytes, "title.ttf"), variable} {
+		info, err := b.InspectFont(ctx, title)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selection := mygoapp.FontSelection{Path: body, Family: []mygoapp.FamilyFace{{Path: info.Path, Style: info.Faces[0].Style}}, WeightFaces: map[int]int{400: 0, 500: 0, 700: 1}}
+		render := func(selection mygoapp.FontSelection, match bool) []byte {
+			t.Helper()
+			res, err := b.Preview(ctx, mygoapp.PreviewRequest{Font: selection, Weight: 700, MatchWeights: match, Text: "A", Width: 400, Height: 160})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			if err := png.Encode(&output, res.Image); err != nil {
+				t.Fatal(err)
+			}
+			return output.Bytes()
+		}
+		adapted := render(selection, true)
+		single := mygoapp.FontSelection{Path: info.Path, SingleFontWeight: 500}
+		if !bytes.Equal(adapted, render(single, true)) {
+			t.Fatal("mixed preview did not adapt the selected title font", title)
+		}
+		selection.RawWeights = map[int]bool{700: true}
+		asDrawn := render(single, false)
+		if bytes.Equal(adapted, asDrawn) || !bytes.Equal(asDrawn, render(selection, true)) || !bytes.Equal(asDrawn, render(selection, false)) {
+			t.Fatal("mixed preview lost the title source or its raw drawing", title)
+		}
+	}
+}
+
 func TestImportDoesNotDiscoverNeighboringCopies(t *testing.T) {
 	bold, _ := mixedFamily(t)
 	for _, name := range []string{"b-regular.ttf", "c-bold.ttf"} {
@@ -178,6 +223,55 @@ func TestGenerateSkipsUnusedFamily(t *testing.T) {
 				t.Fatalf("unused sibling blocked generation: built=%v, err=%v", built, err)
 			}
 		})
+	}
+}
+
+func TestDirectSlotSurvivesDuplicateAndDisabledMatching(t *testing.T) {
+	b := testBackend(t)
+	req := request(t)
+	req.Languages = []string{"sc"}
+	req.MatchWeights = false
+	copyPath := fontFile(t, goregular.TTF, "same-body.ttf")
+	title := fontFile(t, gomedium.TTF, "title.ttf")
+	req.Font.Family = []mygoapp.FamilyFace{{Path: copyPath}, {Path: title}}
+	req.SlotBind = map[string]string{"sc.bold": "adapt:2"}
+	pr := mygoapp.PreviewRequest{Font: req.Font, SourceIndex: 3, Text: "ABCD 1234", Weight: 700, Width: 390, Height: 160}
+	render := func(r mygoapp.PreviewRequest) []byte {
+		res, err := b.Preview(context.Background(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err = png.Encode(&buf, res.Image); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	got := render(pr)
+	pr.Font = mygoapp.FontSelection{Path: title}
+	pr.SourceIndex = 0
+	if !bytes.Equal(got, render(pr)) {
+		t.Fatal("preview drifted from the selected title")
+	}
+	b.deps.scan = func(context.Context, string, func(string)) (*inventory.Inventory, error) {
+		return &inventory.Inventory{}, nil
+	}
+	b.deps.build = func(_ context.Context, _ *inventory.Inventory, opts pipeline.Options, _ func(string)) (*pipeline.Report, error) {
+		if opts.SlotBind["sc.bold"] != "adapt:1" || len(opts.Family) != 1 || opts.AssignedSources {
+			t.Fatal("direct member lost or changed global defaults", opts.SlotBind, opts.AssignedSources)
+		}
+		data, err := os.ReadFile(opts.Family[0].Path)
+		if err != nil || !bytes.Equal(data, gomedium.TTF) {
+			t.Fatal("wrong surviving title")
+		}
+		err = os.WriteFile(opts.OutputZIP, []byte("fixture"), 0600)
+		return &pipeline.Report{Output: opts.OutputZIP, OfflineReadbackVerified: true}, err
+	}
+	if _, err := b.Generate(context.Background(), req, nil); err != nil {
+		t.Fatal(err)
+	}
+	if req.SlotBind["sc.bold"] != "adapt:2" {
+		t.Fatal("changed caller's settings")
 	}
 }
 

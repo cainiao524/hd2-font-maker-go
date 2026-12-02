@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"slices"
@@ -91,8 +92,12 @@ func TestV13LanguagePlanDoesNotExpandSupplementalGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(selected) != 2 || selected["latin"].Path == "" || selected["sc"].Path == "" {
-		t.Fatalf("SC scope = %v, want latin+sc", selected)
+	if len(selected) != 1 || selected["sc"].Path == "" || selected["latin"].Path != "" {
+		t.Fatalf("SC scope = %v, want sc only", selected)
+	}
+	latinRow := coverageIndex(coverage, "latin")
+	if latinRow.Selected || latinRow.Reason != "outside_language_scope" {
+		t.Fatalf("SC selected Latin: %+v", latinRow)
 	}
 	for _, group := range []string{"tc", "jp", "ko", "arabic", "bengali", "devanagari", "thai", "emoji", "special"} {
 		row := coverageIndex(coverage, group)
@@ -119,16 +124,14 @@ func TestV13BuildUsesExactScopeAndFallbackSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Version != "2.2.6" || report.EngineProfile != "python-1.3.7-parity-v1" {
+	if report.Version != "2.2.8" || report.EngineProfile != "python-1.3.7-parity-v1" {
 		t.Fatalf("wrong product profile: %s / %s", report.Version, report.EngineProfile)
 	}
 	coverage := coverageByGroup(report)
-	for _, group := range []string{"latin", "sc"} {
-		if !coverage[group].Selected {
-			t.Errorf("required group %s was not selected", group)
-		}
+	if !coverage["sc"].Selected {
+		t.Error("required group sc was not selected")
 	}
-	for _, group := range []string{"tc", "jp", "ko", "arabic", "bengali", "devanagari", "thai", "emoji", "special"} {
+	for _, group := range []string{"latin", "tc", "jp", "ko", "arabic", "bengali", "devanagari", "thai", "emoji", "special"} {
 		if coverage[group].Selected {
 			t.Errorf("outside-scope group %s was selected", group)
 		}
@@ -145,30 +148,22 @@ func TestV13BuildUsesExactScopeAndFallbackSources(t *testing.T) {
 		}
 		slices.Sort(groups)
 		return groups
-	}(), []string{"latin", "sc"}) {
-		t.Fatalf("atlas groups = %v, want latin+sc", atlasGroups)
+	}(), []string{"sc"}) {
+		t.Fatalf("atlas groups = %v, want sc", atlasGroups)
 	}
 
 	files := zipContents(t, options.OutputZIP)
-	for _, archive := range []string{"c0b7644cc5c4aaa8", "f7b9c03fff72ffd3", "9212d7034dc5d55a", "a000000000000001"} {
+	for _, archive := range []string{"0de4b81e19a79aa8", "41c8eff8188e4862", "c0b7644cc5c4aaa8", "f7b9c03fff72ffd3", "9212d7034dc5d55a", "a000000000000001"} {
 		if _, ok := files["Fonts/"+archive+".patch_0"]; ok {
 			t.Errorf("outside-scope archive %s was emitted", archive)
 		}
 	}
-	_, latinPayload, _, _ := savedResource(t, files, "0de4b81e19a79aa8", 4)
 	_, scPayload, _, _ := savedResource(t, files, "09caa46bc556e38f", 4)
-	latin, err := inventory.InspectFace(latinPayload[16:])
-	if err != nil {
-		t.Fatal(err)
-	}
 	sc, err := inventory.InspectFace(scPayload[16:])
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, cp := range []rune{'?', 'A', 0x4e2d, 0x4e8c, 0x1f600} {
-		if _, ok := latin.Chars[cp]; !ok {
-			t.Errorf("Latin output lost complete custom source U+%04X", cp)
-		}
 		if _, ok := sc.Chars[cp]; !ok {
 			t.Errorf("SC output lost complete custom source U+%04X", cp)
 		}
@@ -177,9 +172,27 @@ func TestV13BuildUsesExactScopeAndFallbackSources(t *testing.T) {
 		if _, ok := sc.Chars[cp]; !ok {
 			t.Errorf("SC output lost its SC/TC fallback U+%04X", cp)
 		}
-		if _, ok := latin.Chars[cp]; ok {
-			t.Errorf("Latin output received unrelated SC/TC fallback U+%04X", cp)
+	}
+	_, runtime, _, _ := savedResource(t, files, "3333333333333333", 9)
+	parts, err := archiveio.RuntimeParts(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var originalRuntime *inventory.Resource
+	for _, r := range inv.Resources {
+		if r.Kind == "runtime_font" {
+			originalRuntime = r
 		}
+	}
+	old, err := archiveio.RuntimeParts(originalRuntime.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(parts[0].Data, old[0].Data) {
+		t.Fatal("SC-only replaced the Latin runtime slot")
+	}
+	if bytes.Equal(parts[1].Data, old[1].Data) {
+		t.Fatal("SC-only left the selected SC runtime slot unchanged")
 	}
 }
 
@@ -192,7 +205,7 @@ func TestV13FallbackSetsGroupOnlyByStyledDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := zipContents(t, options.OutputZIP)
-	_, payload, _, _ := savedResource(t, files, "0de4b81e19a79aa8", 4)
+	_, payload, _, _ := savedResource(t, files, "41c8eff8188e4862", 4)
 	face, err := inventory.InspectFace(payload[16:])
 	if err != nil {
 		t.Fatal(err)
@@ -220,37 +233,32 @@ func TestV13AtlasKeysAndSourcesFollowReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Version != "2.2.6" || report.EngineProfile != "python-1.3.7-parity-v1" {
+	if report.Version != "2.2.8" || report.EngineProfile != "python-1.3.7-parity-v1" {
 		t.Fatalf("wrong 1.3 product profile: %s / %s", report.Version, report.EngineProfile)
 	}
-	chinese, err := chineseUIKit(inv)
+	files := zipContents(t, options.OutputZIP)
+	customFace, err := inventory.InspectFace(mustReadFile(t, options.FontPath))
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := zipContents(t, options.OutputZIP)
-	expectations := map[string]struct {
-		group string
-		extra bool
-	}{
-		"0de4b81e19a79aa8": {"latin", true},
-		"41c8eff8188e4862": {"latin", true},
-		"09caa46bc556e38f": {"sc", true},
-		"c0b7644cc5c4aaa8": {"tc", true},
-		"f7b9c03fff72ffd3": {"jp", false},
-		"9212d7034dc5d55a": {"ko", false},
+	customChars := customFace.Chars
+	// Every sheet keeps its own baked keys: no Simplified/Traditional union is
+	// copied into Latin or between languages.
+	expectations := map[string]string{
+		"41c8eff8188e4862": "latin",
+		"09caa46bc556e38f": "sc",
+		"c0b7644cc5c4aaa8": "tc",
+		"f7b9c03fff72ffd3": "jp",
+		"9212d7034dc5d55a": "ko",
 	}
-	for archive, expectation := range expectations {
+	for archive, group := range expectations {
 		var baked []*inventory.Resource
 		for _, r := range inv.Resources {
 			if r.Archive == archive && r.Kind == "font" {
 				baked = append(baked, r)
 			}
 		}
-		var extra []uint32
-		if expectation.extra {
-			extra = chinese
-		}
-		want, err := archiveKeys(baked, extra)
+		want, err := archiveKeys(baked, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -259,17 +267,25 @@ func TestV13AtlasKeysAndSourcesFollowReference(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(got, want) {
-			t.Errorf("%s keys = %U, want %U", expectation.group, got, want)
+		// Append mode adds only characters the custom font draws; Latin adds none.
+		for _, cp := range want {
+			if !slices.Contains(got, cp) {
+				t.Errorf("%s lost baked key U+%04X", group, cp)
+			}
 		}
-		if expectation.group == "jp" && (slices.Contains(got, uint32(0x4e2d)) || slices.Contains(got, uint32(0x570b))) {
-			t.Error("JP atlas received the Chinese UI union")
+		for _, cp := range got {
+			if slices.Contains(want, cp) {
+				continue
+			}
+			if _, custom := customChars[rune(cp)]; group == "latin" || !custom {
+				t.Errorf("%s keys = %U gained U+%04X, want %U plus custom characters", group, got, cp, want)
+			}
 		}
-		if expectation.group == "ko" && (slices.Contains(got, uint32(0x4e2d)) || slices.Contains(got, uint32(0x570b))) {
-			t.Error("KO atlas received the Chinese UI union")
+		if group != "tc" && slices.Contains(got, uint32(0x570b)) {
+			t.Errorf("%s atlas received the Traditional UI key U+570B", group)
 		}
 	}
-	for _, cp := range []uint32{0x4e8c, 0x1f600, 0x3400, 0x20000} {
+	for _, cp := range []uint32{0x3400, 0x20000} {
 		for archive := range expectations {
 			_, payload, _, _ := savedResource(t, files, archive, 5)
 			keys, err := atlas.GlyphKeys(payload)
@@ -282,62 +298,44 @@ func TestV13AtlasKeysAndSourcesFollowReference(t *testing.T) {
 		}
 	}
 
-	// SC keys must resolve U+4E2D from the styled custom face and U+570B from
-	// the original TC companion. No source may claim a key twice.
-	scKeys := func() []uint32 {
-		_, payload, _, _ := savedResource(t, files, "09caa46bc556e38f", 5)
-		keys, _ := atlas.GlyphKeys(payload)
-		return keys
-	}()
-	scRunes := make([]rune, len(scKeys))
-	for i, cp := range scKeys {
-		scRunes[i] = rune(cp)
-	}
+	// Each Chinese sheet puts the styled custom face first and fills its own
+	// baked keys from that language's original: U+4E09 from Ying Hei in SC,
+	// U+570B and U+5708 from MJNgai in TC. No source may claim a key twice.
 	matched := map[string]bool{}
-	for callIndex, sources := range generator.calls {
-		if !slices.Equal(generator.keys[callIndex], scRunes) {
+	for _, sources := range generator.calls {
+		if len(sources) < 2 || !sources[0].Custom {
 			continue
 		}
-		seen := make(map[rune]bool)
-		if len(sources) == 0 || !sources[0].Custom {
-			t.Fatal("SC atlas did not put the styled custom face first")
-		}
+		owner := map[rune]string{}
 		for _, source := range sources {
 			for _, cp := range source.Charset {
-				if seen[cp] {
+				if _, dup := owner[cp]; dup {
 					t.Errorf("duplicate atlas source owner for U+%04X", cp)
 				}
-				seen[cp] = true
+				owner[cp] = source.Name
 				if cp == 0x4e2d && !source.Custom {
-					t.Error("SC original shadowed the custom U+4E2D glyph")
-				}
-				if cp == 0x570b && source.Custom {
-					t.Error("TC original U+570B was reported as a custom glyph")
+					t.Error("an original shadowed the custom U+4E2D glyph")
 				}
 			}
 		}
-		if !seen[0x570b] || !seen[0x5708] {
-			t.Fatal("SC atlas did not request the TC original for U+570B")
-		}
-		if len(sources) < 3 {
-			t.Fatalf("SC/TC atlas sources = %v, want custom plus both Chinese fallbacks", sources)
-		}
-		if strings.Contains(sources[1].Name, "Ying Hei") {
-			if !slices.Contains(sources[1].Charset, rune(0x4e09)) || !slices.Contains(sources[2].Charset, rune(0x570b)) || !slices.Contains(sources[2].Charset, rune(0x5708)) {
-				t.Fatalf("SC weighted fallback order = %v, want custom, SC, TC", sources)
+		switch {
+		case strings.Contains(sources[1].Name, "Ying Hei"):
+			if !strings.Contains(owner[0x4e09], "Ying Hei") {
+				t.Fatalf("SC sources = %v, want Ying Hei for U+4E09", sources)
+			}
+			if _, ok := owner[0x570b]; ok {
+				t.Fatalf("SC sheet requested the TC-only U+570B: %v", sources)
 			}
 			matched["sc"] = true
-		} else if strings.Contains(sources[1].Name, "MJNgai") {
-			if !slices.Contains(sources[1].Charset, rune(0x570b)) || !slices.Contains(sources[1].Charset, rune(0x5708)) || !slices.Contains(sources[2].Charset, rune(0x4e09)) {
-				t.Fatalf("TC weighted fallback order = %v, want custom, TC, SC", sources)
+		case strings.Contains(sources[1].Name, "MJNgai"):
+			if !strings.Contains(owner[0x570b], "MJNgai") || !strings.Contains(owner[0x5708], "MJNgai") {
+				t.Fatalf("TC sources = %v, want MJNgai for U+570B and U+5708", sources)
 			}
 			matched["tc"] = true
-		} else {
-			t.Fatalf("unexpected Chinese atlas source order: %v", sources)
 		}
 	}
 	if !matched["sc"] || !matched["tc"] {
-		t.Fatalf("exact reference Chinese atlas calls missing: %v", matched)
+		t.Fatalf("Chinese atlas calls missing: %v", matched)
 	}
 }
 

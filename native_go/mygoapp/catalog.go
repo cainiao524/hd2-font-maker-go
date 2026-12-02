@@ -32,6 +32,7 @@ var catalogs = func() map[string]map[string]string {
 		if err := json.Unmarshal(data, &messages); err != nil {
 			panic(err)
 		}
+		messages["preview.sample"] = fullPreviewSample(messages["preview.sample"])
 		all[locale.Code] = messages
 	}
 	return all

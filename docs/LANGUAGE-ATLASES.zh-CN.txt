@@ -1,0 +1,50 @@
+Helldivers 2：游戏界面语言、字体槽和烘焙图集
+核对日期：2026-12-02；本机 HellForge 游戏副本的安装记录 buildId 为 25480438。工具：HD2 Font Maker 2.2.8-preview.5。
+
+十四种界面语言并不是十四套图集。Steam 商店列出十四种界面语言：https://store.steampowered.com/app/553850/HELLDIVERS_2/?l=english 。本机原版资源核对到六个 packages/localization/* 档案、十三对语言字表/贴图。商店只用来核对界面语言名单，字体对应关系来自资源检查。
+
+游戏界面语言                       主语言图集组        该组图集   工具只勾选此语言时的默认输出
+英语、法语、意大利语、德语、       latin 共用西文          3      西文 3
+西班牙语（西班牙／拉美）、波兰语、
+葡萄牙语（巴西／葡萄牙）共九种
+俄语                               ru                     2      俄文 2
+简体中文                           sc                     2      简中 2
+繁体中文                           tc                     2      繁中 2 + 共用西文 3
+日语                               jp                     2      日文 2 + 共用西文 3
+韩语                               ko                     2      韩文 2 + 共用西文 3
+
+「默认输出」是生成器的资源范围（槽位均自动、表情与阵营字关），不是游戏逐场景绘制顺序。一个普通字体替换 ZIP 不能给九种西文界面各写一份不同的共用贴图。不同语言组可独立分配正文和标题。韩语例外：本 build 的 Yoon Gothic 730 字重是 300，Core Sans 是 400；两项默认都落在 400 档，名字中的 730 不是字重 730。想换其中一张，要在韩语的「字重槽位」中直接指定实际字面或改用 700 档，不要假定其中一张一定供所有标题使用。
+
+各组原版对应（字重是字体表中的值，尺寸和码位条目数为本机这版原图／字表；ID 均为十六进制）：
+组及本地档案           原版字体                                 字重  字表 ID           贴图 ID           尺寸         条目数
+latin 41c8eff8188e4862 NimbusSanExt Bold                        700  28a718e0d452eff0 8455f23e0a9bae87 1024x256     268
+                       FSSinclair                               400  5e83c5f2a9b02110 e732ccb97e7e201a 1024x256     268
+                       FSSinclair-Medium                        500  b56d2abac5d17df2 d1ebb991c79f934b 1024x256     268
+ru    0de4b81e19a79aa8 NimbusSanExt Bold                        700  7a40659072a8be3c a99cdca7ecee679e  512x512     251
+                       TT Supermolot Neue Medium                500  e6944ade8a140216 529a0ff67a1c8a0b  512x384     251
+sc    09caa46bc556e38f M XiangHe Hei SC Pro Bold                700  e01b1c60bb279a7c 1a87fa21dafbd90e 2048x2304   2951
+                       M Ying Hei PRC W5                        500  fbb35bee675f2295 f14daed0a7d38271 2048x2304   2951
+tc    c0b7644cc5c4aaa8 M XiangHe Hei TC Bold                    700  3da89f2c15b53d65 86667f650dca00f9 2048x2304   2958
+                       MJNgaiHK-Medium                          400  7c63fea1f706eec4 3454c1d97f395663 2048x2176   2958
+jp    f7b9c03fff72ffd3 MOT-Folk Pro B                           700  b18e66ab16af6cd4 5e4f7e7101016c99 2048x2048   2112
+                       MOT-Kakumin Pro R                        400  d5a757787d7dcb0f 9c753f055238d29a 2048x2048   2112
+ko    9212d7034dc5d55a Yoon Gothic 730                          300  e007454455e2d2bb 8d346dcdd08459d5 2048x1024   1363
+                       Core Sans                                400  fca7631255290a2c 9ae590aec7c63b1c 2048x1024   1363
+
+俄语和西文标题同用 NimbusSanExt Bold：两档案内有同 ID（4f5bf47ac9acbc20）、同源字面的 runtime_font，但各有不同的烘焙字表和贴图。两张俄语表各包含俄语大小写 66 个字母（含 Ё/ё），三张西文表各只有其中 13 个。所有十三张语言表均含 ASCII 大小写 52 字母；不能单凭贴图里出现英文或西里尔字母判断其所属语言。游戏某个控件实际用哪一条运行时字库或回退路径，不能单靠贴图的码位和名称断定。
+
+用 5.otf（MJNgaiPRC Medium）在本机原版游戏数据上生成并读回四个 ZIP。逐个读取补丁索引里的 font 和 texture，不按 ZIP 文件名猜测。每张贴图有一份对应字表。
+勾选与槽位设置                              简中  繁中  西文  俄文  日文  韩文  合计
+只选简中，槽位自动                            2     0     0     0     0     0     2
+只选繁中，槽位自动                            0     2     3     0     0     0     5
+选简中和繁中，槽位自动                        2     2     3     0     0     0     7
+选简中和繁中，西文三槽全部「保持原版」        2     2     0     0     0     0     4
+具体操作：「字体应用 → 应用到 → 英语 / 西文共用 → 字重槽位」，分别把 Nimbus Bold、FSSinclair-Medium、FSSinclair 改为「保持原版」。即使没有手动勾选西文，只要它在实际输出范围里，就可以编辑它。此操作隔离的是图集和对应游戏槽位，不保证其他语言永远不会显示通过共享字库回退的中文字符。
+
+公共档案 6728ac296c9eab7b 还有 6 槽运行时备用字库 2215bdd44977e8cc，依次是 FSSinclair、MJNgaiHK-Medium、Ying Hei PRC W5、Yoon Gothic 730、TT Supermolot Neue Medium、MOT-Kakumin Pro R。只选简中时 ZIP 的这个容器只换第 3 槽；只选繁中默认换第 1、2 槽；简＋繁默认换第 1、2、3 槽；保留全部西文图集的简＋繁包只换第 2、3 槽。未选的槽位按原始字节和度量回读。出现这个公共档案补丁并不等于改了该档案的贴图。
+
+检查范围：扫描 3552 个原版档案索引，不把安装目录已有的 .patch_N 当原版。六个路径 packages/localization/{latin,ru,sc,tc,jp,ko} 的引擎哈希分别与对应档案 ID 一致。每张语言字表按资源 ID 配对贴图，核对字体名和至少八个可比较 ASCII 字符的原始字距。六组以外另有三个档案含烘焙 font 记录（公共 6728… 三条、boot 9ba6… 两条、bc92… 四条）；它们是工具保护的资源，未归为额外九种“语言图集”。未启动游戏逐语言、逐菜单跟踪，也没有把生成器的导出规则当作游戏引擎的加载表。
+
+历史差异：对照本地 Git 标签 v2.2.6，当时 sc 和 tc 都被展开成包含 latin；两个档案 41c8…（现西文）和 0de4…（现俄文）当时又同属 latin。因此 2.2.6 只勾简中也会纳入西文和俄文图集。上述四个 ZIP 的实测结果属于 2.2.8-preview.5。
+
+细体／常规究竟用于哪里（原版 build 25480438）：扫描归并出 264 份 XAML。设置选项详情、玩家等级和军衔文字显式引用 Global.Fonts.Regular / Global_Obj.Fonts.Regular。超级商店、战争债券的评价免责声明、超级点数购买页的税费说明同时明确指定 Regular 与 Normal。某些物品标题也指定 Regular，但再套标题样式；某些标签指定同一个字族并另设 Medium。不能把 Regular 当作所有菜单下的固定 400 磅，也不能用“标题”一词推断其字库。西文的常规槽是 FSSinclair 400，简中正文原版是 Ying Hei PRC W5 500，没有额外独立的 400 图集。上述为界面资源引用，未逐场景进游戏验证。

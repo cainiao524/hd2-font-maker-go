@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 	"hd2font/native/internal/archiveio"
 	"hd2font/native/internal/inventory"
+	"hd2font/native/internal/release"
 	"hd2font/native/internal/sfntio"
 )
 
@@ -24,25 +26,30 @@ type replacement struct {
 	required map[rune]struct{}
 }
 type buildState struct {
-	ctx          context.Context
-	inv          *inventory.Inventory
-	ops          fontOps
-	options      Options
-	progress     func(string)
-	work         string
-	report       *Report
-	base         *inventory.Face
-	selected     map[string]inventory.Selection
-	templates    []*inventory.Face
-	styled       map[string]*inventory.Face
-	merged       map[string]*inventory.Face
-	fallbacks    map[string][]*inventory.Face
-	replacements map[string]replacement
-	atlasUses    []inventory.AtlasSelection
-	changes      map[string][]archiveio.Resource
-	changed      map[string]*inventory.Resource
-	family       []*inventory.Face // base first, then the prepared Options.Family faces
-	familyPixel  map[string]bool   // each family face's pixel-grid mode, by digest
+	ctx           context.Context
+	inv           *inventory.Inventory
+	ops           fontOps
+	options       Options
+	progress      func(string)
+	work          string
+	report        *Report
+	base          *inventory.Face
+	selected      map[string]inventory.Selection
+	templates     []*inventory.Face
+	styled        map[string]*inventory.Face
+	merged        map[string]*inventory.Face
+	fallbacks     map[string][]*inventory.Face
+	replacements  map[string]replacement
+	atlasUses     []inventory.AtlasSelection
+	changes       map[string][]archiveio.Resource
+	changed       map[string]*inventory.Resource
+	family        []*inventory.Face // base first, then the prepared Options.Family faces
+	sources       []weightSource
+	langSources   map[string][]weightSource
+	langFace      map[string]*inventory.Face
+	slotStyled    map[string]*inventory.Face
+	slotFallbacks map[string][]*inventory.Face
+	slotRepl      map[string]replacement
 }
 
 func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options Options, progress func(string), generate atlasGenerator) (*Report, error) {
@@ -59,13 +66,15 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 	if options.ZIPLevel < 0 || options.ZIPLevel > 9 {
 		return nil, fmt.Errorf("ZIP level must be between 0 and 9")
 	}
-	if options.FontPath == "" || options.OutputZIP == "" {
+	if options.OutputZIP == "" || (options.FontPath == "" && !options.CompleteSC) {
 		return nil, fmt.Errorf("font path and output ZIP are required")
 	}
 	var err error
-	options.FontPath, err = filepath.Abs(options.FontPath)
-	if err != nil {
-		return nil, err
+	if options.FontPath != "" {
+		options.FontPath, err = filepath.Abs(options.FontPath)
+		if err != nil {
+			return nil, err
+		}
 	}
 	options.OutputZIP, err = filepath.Abs(options.OutputZIP)
 	if err != nil {
@@ -74,7 +83,7 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 	if !strings.EqualFold(filepath.Ext(options.OutputZIP), ".zip") {
 		return nil, fmt.Errorf("output must use a .zip extension")
 	}
-	if strings.EqualFold(options.FontPath, options.OutputZIP) {
+	if options.FontPath != "" && strings.EqualFold(options.FontPath, options.OutputZIP) {
 		return nil, fmt.Errorf("output cannot replace the input font")
 	}
 	if inv.Catalog != nil {
@@ -95,21 +104,31 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 	if progress == nil {
 		progress = func(string) {}
 	}
-	if options.WorkDir != "" {
-		if err = os.MkdirAll(options.WorkDir, 0700); err != nil {
+	work := ""
+	if !options.MemoryOnly {
+		if options.WorkDir != "" {
+			if err = os.MkdirAll(options.WorkDir, 0700); err != nil {
+				return nil, err
+			}
+		}
+		work, err = os.MkdirTemp(options.WorkDir, "hd2-font-build-")
+		if err != nil {
 			return nil, err
 		}
-	}
-	work, err := os.MkdirTemp(options.WorkDir, "hd2-font-build-")
-	if err != nil {
+		defer os.RemoveAll(work)
+	} else if _, err = os.Lstat(options.OutputZIP); err == nil {
+		return nil, fmt.Errorf("output ZIP already exists; choose a new name: %s", filepath.Base(options.OutputZIP))
+	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	defer os.RemoveAll(work)
-	s := &buildState{ctx: ctx, inv: inv, ops: ops, options: options, progress: progress, work: work, styled: make(map[string]*inventory.Face), fallbacks: make(map[string][]*inventory.Face), replacements: make(map[string]replacement), changes: make(map[string][]archiveio.Resource), changed: make(map[string]*inventory.Resource)}
-	s.report = &Report{Tool: "HD2 Font Mod Generator", Version: "2.2.6", EngineProfile: "python-1.3.7-parity-v1", CreatedAt: time.Now().UTC().Format(time.RFC3339), Name: options.Name, Selections: []SelectionReport{}, Resources: []ResourceReport{}, Atlases: []AtlasReport{}, RuntimeSlots: []RuntimeReport{}, StyleAdaptation: []StyleReport{}, FontReadback: []FontVerification{}, FullReplacement: true, NoesisFamilyStylePreserved: true, Files: make(map[string]FileReport), Performance: map[string]any{"package_cache_hit": false, "cache_hits": 0, "cache_misses": 0, "style_workers": options.Workers, "merge_workers": options.Workers, "format_workers": options.Workers, "atlas_workers": options.Workers}, LosslessCompression: map[string]any{"cff_profiles": []any{}, "zip_deflate_level": options.ZIPLevel, "texture_bytes_unchanged": true, "resource_offset_aliasing": false}, Note: "Font resources and packaging verified offline; in-game rendering has not been verified. Fallback glyphs do not add game translations."}
+	s := &buildState{ctx: ctx, inv: inv, ops: ops, options: options, progress: progress, work: work, styled: make(map[string]*inventory.Face), fallbacks: make(map[string][]*inventory.Face), replacements: make(map[string]replacement), changes: make(map[string][]archiveio.Resource), changed: make(map[string]*inventory.Resource), slotStyled: map[string]*inventory.Face{}, slotRepl: map[string]replacement{}}
+	s.report = &Report{Tool: "HD2 Font Mod Generator", Version: release.Version, EngineProfile: "python-1.3.7-parity-v1", CreatedAt: time.Now().UTC().Format(time.RFC3339), Name: options.Name, Selections: []SelectionReport{}, Resources: []ResourceReport{}, Atlases: []AtlasReport{}, RuntimeSlots: []RuntimeReport{}, StyleAdaptation: []StyleReport{}, FontReadback: []FontVerification{}, FullReplacement: true, NoesisFamilyStylePreserved: true, Files: make(map[string]FileReport), Performance: map[string]any{"package_cache_hit": false, "cache_hits": 0, "cache_misses": 0, "style_workers": options.Workers, "merge_workers": options.Workers, "format_workers": options.Workers, "atlas_workers": options.Workers}, LosslessCompression: map[string]any{"cff_profiles": []any{}, "zip_deflate_level": options.ZIPLevel, "texture_bytes_unchanged": true, "resource_offset_aliasing": false}, Note: "Font resources and packaging verified offline; in-game rendering has not been verified. Fallback glyphs do not add game translations."}
 	s.report.Performance["glyph_pipeline"] = "python-1.3.7-parity-v1"
+	if options.FontPath == "" {
+		return s.completeSimplified(generate)
+	}
 	progress("Preparing selected font")
-	raw, err := os.ReadFile(options.FontPath)
+	raw, err := s.readFont(ctx, options.FontPath)
 	if err != nil {
 		return nil, err
 	}
@@ -144,8 +163,9 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 	if err = hasCoverage(s.base, sourceFace.Chars, "preparation"); err != nil {
 		return nil, err
 	}
-	if len(options.Family) > 0 && len(axes) == 0 && options.MatchWeights {
-		if err = s.prepareFamily(pixelGrid); err != nil {
+	s.sources = []weightSource{newWeightSource(s.base, raw, options.FaceIndex, sourceFace.Weight, pixelGrid, axes, options.Axes)}
+	if len(options.Family) > 0 && (options.AssignedSources || NeedsSlotMembers(options.SlotBind, options.SlotKeep, options.Languages) || (len(axes) == 0 && options.MatchWeights)) {
+		if err = s.prepareFamily(); err != nil {
 			return nil, err
 		}
 	}
@@ -156,9 +176,39 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 		union.Chars = unionFaces(s.family...)
 		planned = &union
 	}
-	s.selected, s.report.Coverage, err = inventory.LanguagePlan(inv, planned, options.FontPath, options.FaceIndex, options.Languages, options.IncludeSymbols)
+	if err = s.inspectLanguageFonts(); err != nil {
+		return nil, err
+	}
+	if len(s.langFace) > 0 {
+		faces := []*inventory.Face{planned}
+		for _, face := range s.langFace {
+			faces = append(faces, face)
+		}
+		union := *planned
+		union.Chars = unionFaces(faces...)
+		planned = &union
+	}
+	s.selected, s.report.Coverage, err = inventory.LanguagePlan(inv, planned, options.FontPath, options.FaceIndex, options.Languages, options.IncludeSymbols || options.ReplaceEmoji)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := s.selected["ru"]; ok {
+		for _, slot := range []string{"ru.header", "ru.medium"} {
+			if s.slotKept(slot) {
+				continue
+			}
+			sources := s.sources
+			if _, _, direct := SlotFontBinding(options.SlotBind[slot]); !direct && len(s.langSources["ru"]) > 0 {
+				sources = s.langSources["ru"]
+			}
+			var faces []*inventory.Face
+			for _, source := range sources {
+				faces = append(faces, source.face)
+			}
+			if missing := missingCyrillic(&inventory.Face{Chars: unionFaces(faces...)}); len(missing) > 0 {
+				return nil, fmt.Errorf("russian font for %s is missing %d cyrillic characters, including %s", slot, len(missing), formatMissing(missing))
+			}
+		}
 	}
 	var groups []string
 	for _, row := range s.report.Coverage {
@@ -171,11 +221,35 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 	if err != nil {
 		return nil, err
 	}
+	// A slot kept original keeps its baked sheet too, not only its font file.
+	s.atlasUses = slices.DeleteFunc(s.atlasUses, func(use inventory.AtlasSelection) bool {
+		return s.slotKept(s.slotID(use.Archive, use.Template))
+	})
 	seen := make(map[string]bool)
 	add := func(face *inventory.Face) {
-		if _, ok := s.selected[face.Group]; ok && !seen[face.Digest] {
+		if face == nil || seen[face.Digest] {
+			return
+		}
+		if face.Group == "special" {
+			if specialSelected(options, face.Name) {
+				seen[face.Digest] = true
+				s.templates = append(s.templates, face)
+			}
+			return
+		}
+		if _, ok := s.selected[face.Group]; ok {
 			seen[face.Digest] = true
 			s.templates = append(s.templates, face)
+			return
+		}
+		for _, group := range groups {
+			for _, member := range inv.Groups[group] {
+				if member != nil && member.Digest == face.Digest {
+					seen[face.Digest] = true
+					s.templates = append(s.templates, face)
+					return
+				}
+			}
 		}
 	}
 	for _, r := range inv.Resources {
@@ -191,12 +265,15 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 	}
 	stage := time.Now()
 	s.report.Performance["preparation_seconds"] = stage.Sub(started).Seconds()
-	if err = s.styles(raw, axes, pixelGrid); err != nil {
+	if err = s.styles(); err != nil {
 		return nil, err
 	}
 	s.report.Performance["style_seconds"] = time.Since(stage).Seconds()
 	stage = time.Now()
 	if err = s.fonts(); err != nil {
+		return nil, err
+	}
+	if err = s.applyLanguageSlots(); err != nil {
 		return nil, err
 	}
 	s.report.Performance["font_merge_seconds"] = time.Since(stage).Seconds()
@@ -321,4 +398,11 @@ func runJobs[T any](ctx context.Context, jobs []func(context.Context) (T, error)
 		return nil, err
 	}
 	return results, nil
+}
+
+func (s *buildState) readFont(ctx context.Context, path string) ([]byte, error) {
+	if s.options.ReadFont != nil {
+		return s.options.ReadFont(ctx, path)
+	}
+	return os.ReadFile(path)
 }

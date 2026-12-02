@@ -43,7 +43,11 @@ func (a *application) loadGameFonts() {
 				return
 			}
 			a.gameFonts, a.gameFontFolder = fonts, folder
-			a.selectGamePreview(fonts[0].ID)
+			if a.previewSlot != "" || a.previewGroup != "" {
+				a.requestPreview()
+			} else {
+				a.selectGamePreview(fonts[0].ID)
+			}
 			a.statusKey = "preview.ready"
 		})
 	}()
@@ -51,9 +55,11 @@ func (a *application) loadGameFonts() {
 
 // selectGamePreview chooses the original game font the preview compares with.
 func (a *application) selectGamePreview(id string) {
+	a.previewSlot, a.previewGroup = "", ""
 	a.gameFontID = id
 	a.compare = id != ""
-	a.changed(true)
+	a.done = false
+	a.requestPreview()
 }
 
 // The sample is edited on one line; " / " stands for its line breaks.
@@ -81,6 +87,13 @@ var previousPreviewSamples = func() map[string]struct{} {
 	samples := make(map[string]struct{}, len(slogans))
 	for _, slogan := range slogans {
 		samples[slogan+"\nPlayer G4 - 0123456789"] = struct{}{}
+		lines := []string{slogan}
+		for _, line := range []string{"为了超级地球！", "為了超級地球！", "スーパーアースのために！", "슈퍼지구를 위하여!", "For Super Earth!"} {
+			if line != slogan {
+				lines = append(lines, line)
+			}
+		}
+		samples[strings.Join(append(lines, "Player G4 - 0123456789"), "\n")] = struct{}{}
 	}
 	return samples
 }()

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -68,6 +69,7 @@ func savedResource(t *testing.T, files map[string][]byte, archive string, id uin
 
 func TestCompleteBuildScopesSlotsCoverageAndAtlases(t *testing.T) {
 	inv, options := pipelineFixture(t)
+	options.Languages = []string{"sc", "latin"}
 	ops := &fakeOps{padRegistration: true}
 	generator := &fakeAtlas{}
 	report, err := build(context.Background(), inv, ops, options, nil, generator.generate)
@@ -77,10 +79,14 @@ func TestCompleteBuildScopesSlotsCoverageAndAtlases(t *testing.T) {
 	if !report.FullReplacement || report.KeepRuntimeFonts || !report.NoesisFamilyStylePreserved || !report.OfflineReadbackVerified || report.RuntimeVerified || report.Installed {
 		t.Fatalf("incorrect status report: %+v", report)
 	}
-	if report.ZIPSHA256 == "" || report.ZIPBytes == 0 || report.Output != options.OutputZIP {
-		t.Fatal("missing saved output identity")
+	wantOutput, err := filepath.Abs(options.OutputZIP)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(report.Atlases) != 3 || len(generator.calls) != 2 {
+	if report.ZIPSHA256 == "" || report.ZIPBytes == 0 || report.Output != wantOutput {
+		t.Fatalf("missing saved output identity: hash=%q bytes=%d output=%q want=%q", report.ZIPSHA256, report.ZIPBytes, report.Output, wantOutput)
+	}
+	if len(report.Atlases) != 2 || len(generator.calls) != 2 {
 		t.Fatalf("atlas dedupe: %d uses/%d jobs", len(report.Atlases), len(generator.calls))
 	}
 	if len(ops.styles) != 1 || ops.styles[0].weight != 600 {
@@ -98,7 +104,7 @@ func TestCompleteBuildScopesSlotsCoverageAndAtlases(t *testing.T) {
 	if methods[500] != "authored_static" || methods[700] != "synthetic_emphasis" {
 		t.Fatalf("single-font rows: %v", methods)
 	}
-	files := zipContents(t, options.OutputZIP)
+	files := zipContents(t, report.Output)
 	for name := range files {
 		if strings.Contains(name, "c0b7644cc5c4aaa8") {
 			t.Fatal("unselected TC resources emitted")
@@ -169,7 +175,7 @@ func TestCompleteBuildScopesSlotsCoverageAndAtlases(t *testing.T) {
 	if len(report.RuntimeSlots) != 1 || !reflect.DeepEqual(report.RuntimeSlots[0].ReplacedSlots, []int{0, 1, 2}) || report.RuntimeSlots[0].RetainedSelectedOriginalSlots != 0 {
 		t.Fatal("incorrect complete replacement slot report")
 	}
-	for _, archive := range []string{"0de4b81e19a79aa8", "41c8eff8188e4862", "09caa46bc556e38f"} {
+	for _, archive := range []string{"41c8eff8188e4862", "09caa46bc556e38f"} {
 		_, payload, _, _ := savedResource(t, files, archive, 5)
 		keys, err := atlas.GlyphKeys(payload)
 		if err != nil {
@@ -179,15 +185,19 @@ func TestCompleteBuildScopesSlotsCoverageAndAtlases(t *testing.T) {
 		for _, cp := range keys {
 			set[cp] = true
 		}
-		for _, cp := range []uint32{0x4e2d, 0x570b} {
-			if !set[cp] {
-				t.Fatal("actual Chinese UI key missing", archive, cp, keys)
-			}
+		// No sheet gains another language's baked keys: Latin keeps none of the
+		// Chinese UI, and the SC sheet does not take the TC-only U+570B.
+		if set[0x570b] {
+			t.Fatalf("atlas %s received the Traditional UI key U+570B", archive)
 		}
-		for _, cp := range []uint32{0x4e8c, 0x4e09, 0x5708, 0x1f600} {
-			if set[cp] {
-				t.Fatalf("atlas %s fabricated full-font key U+%04X", archive, cp)
+		if archive == "41c8eff8188e4862" {
+			for _, cp := range []uint32{0x4e2d, 0x4e8c, 0x4e09, 0x5708, 0x1f600} {
+				if set[cp] {
+					t.Fatalf("Latin atlas received U+%04X", cp)
+				}
 			}
+		} else if !set[0x4e2d] {
+			t.Fatal("SC atlas lost its own key U+4E2D", keys)
 		}
 		e, _, stream, gpu := savedResource(t, files, archive, 6)
 		if e.GPUSize != 20 || len(gpu) != 20 || len(stream) != 0 {
@@ -205,6 +215,7 @@ func TestUniformAndNativeVariableWeightStrategies(t *testing.T) {
 	for _, mode := range []string{"uniform", "variable"} {
 		t.Run(mode, func(t *testing.T) {
 			inv, options := pipelineFixture(t)
+			options.Languages = []string{"sc", "latin"}
 			ops := &fakeOps{}
 			generator := &fakeAtlas{}
 			if mode == "uniform" {

@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"hd2font/native/internal/atlas"
+	"hd2font/native/internal/coverage"
 	"hd2font/native/internal/inventory"
 )
 
@@ -24,6 +26,8 @@ type atlasJob struct {
 	originals []*inventory.Face
 	keys      []uint32
 	sources   []effectiveSource
+	width     int
+	height    int
 }
 
 type atlasOutput struct {
@@ -63,7 +67,7 @@ func effectiveSources(custom *inventory.Face, originals []*inventory.Face, keys 
 		seen[face.Digest] = true
 		var chars []rune
 		for cp := range remaining {
-			if _, ok := face.Chars[cp]; ok {
+			if faceDraws(face, cp) {
 				chars = append(chars, cp)
 				delete(remaining, cp)
 			}
@@ -75,6 +79,129 @@ func effectiveSources(custom *inventory.Face, originals []*inventory.Face, keys 
 		result = append(result, effectiveSource{face, chars, face.Digest == custom.Digest})
 	}
 	return result
+}
+
+// latinProportionalPunctuation is fullwidth in CJK fonts and proportional in
+// the game's Latin and Cyrillic faces: ‘’“”—–…·×°¢£¤¥.
+var latinProportionalPunctuation = []rune{
+	0x2018, 0x2019, 0x201C, 0x201D,
+	0x2013, 0x2014, 0x2026,
+	0x00B7, 0x00D7, 0x00B0,
+	0x00A2, 0x00A3, 0x00A4, 0x00A5,
+}
+
+func userFaces(custom *inventory.Face, family []*inventory.Face) map[string]bool {
+	user := map[string]bool{}
+	if custom != nil {
+		user[custom.Digest] = true
+	}
+	for _, face := range family {
+		if face != nil {
+			user[face.Digest] = true
+		}
+	}
+	return user
+}
+
+func gameFaces(original []*inventory.Face, custom *inventory.Face, family []*inventory.Face) []*inventory.Face {
+	user := userFaces(custom, family)
+	var game []*inventory.Face
+	for _, face := range original {
+		if face != nil && !user[face.Digest] {
+			game = append(game, face)
+		}
+	}
+	return game
+}
+
+func fullwidthAdvance(face *inventory.Face, cp rune) bool {
+	if face == nil || face.UnitsPerEm == 0 {
+		return false
+	}
+	advance, ok := face.Advances[cp]
+	if !ok {
+		return false
+	}
+	return uint32(advance)*10 >= uint32(face.UnitsPerEm)*9
+}
+
+func containsRune(chars []rune, cp rune) bool {
+	for _, c := range chars {
+		if c == cp {
+			return true
+		}
+	}
+	return false
+}
+
+// preferGamePunctuation moves fullwidth user punctuation onto the game face
+// that already draws it proportionally. A proportional user glyph is kept.
+// A character the game faces do not have stays with the user font.
+func preferGamePunctuation(sources []effectiveSource, game []*inventory.Face, user map[string]bool) []effectiveSource {
+	for _, cp := range latinProportionalPunctuation {
+		from := -1
+		for i := range sources {
+			if containsRune(sources[i].chars, cp) {
+				from = i
+				break
+			}
+		}
+		if from < 0 || !user[sources[from].face.Digest] || !fullwidthAdvance(sources[from].face, cp) {
+			continue
+		}
+		var dest *inventory.Face
+		for _, face := range game {
+			if faceDraws(face, cp) {
+				dest = face
+				break
+			}
+		}
+		if dest == nil {
+			continue
+		}
+		kept := make([]rune, 0, len(sources[from].chars)-1)
+		for _, c := range sources[from].chars {
+			if c != cp {
+				kept = append(kept, c)
+			}
+		}
+		sources[from].chars = kept
+		placed := false
+		for i := range sources {
+			if sources[i].face.Digest == dest.Digest {
+				sources[i].chars = append(sources[i].chars, cp)
+				sort.Slice(sources[i].chars, func(a, b int) bool { return sources[i].chars[a] < sources[i].chars[b] })
+				placed = true
+				break
+			}
+		}
+		if !placed {
+			sources = append(sources, effectiveSource{face: dest, chars: []rune{cp}})
+		}
+	}
+	out := make([]effectiveSource, 0, len(sources))
+	for _, source := range sources {
+		if len(source.chars) > 0 {
+			out = append(out, source)
+		}
+	}
+	return out
+}
+
+// applyUserSpaceToNBSP sets U+00A0's em advance to the user font's U+0020
+// advance. CJK fonts often give no-break space a full em; the game's Latin
+// and Cyrillic sheets use a space-width advance.
+func applyUserSpaceToNBSP(glyphs map[rune]atlas.Glyph, user *inventory.Face) {
+	glyph, ok := glyphs[0x00A0]
+	if !ok || user == nil || user.UnitsPerEm == 0 {
+		return
+	}
+	space, ok := user.Advances[' ']
+	if !ok {
+		return
+	}
+	glyph.Advance = float64(space) / float64(user.UnitsPerEm)
+	glyphs[0x00A0] = glyph
 }
 
 func archiveKeys(baked []*inventory.Resource, extra []uint32) ([]uint32, error) {
@@ -92,34 +219,6 @@ func archiveKeys(baked []*inventory.Resource, extra []uint32) ([]uint32, error) 
 		keys[cp] = true
 	}
 	return sortedKeys(keys), nil
-}
-
-func chineseUIKit(inv *inventory.Inventory) ([]uint32, error) {
-	keys := make(map[uint32]bool)
-	for _, r := range inv.Resources {
-		if r.Kind != "font" {
-			continue
-		}
-		group, known := inventory.AtlasGroup(r.Archive)
-		if !known || (group != "sc" && group != "tc") {
-			continue
-		}
-		row, err := atlas.GlyphKeys(r.Payload)
-		if err != nil {
-			return nil, err
-		}
-		for _, cp := range row {
-			keys[cp] = true
-		}
-	}
-	return sortedKeys(keys), nil
-}
-
-func atlasExtraKeys(group string, chinese []uint32) []uint32 {
-	if group == "sc" || group == "tc" || group == "latin" {
-		return append([]uint32(nil), chinese...)
-	}
-	return nil
 }
 
 func atlasOriginals(inv *inventory.Inventory, archive, group string, withChinese bool) []*inventory.Face {
@@ -191,6 +290,10 @@ func (s *buildState) prepareAtlasSources(job atlasJob) ([]atlas.Source, error) {
 				return nil, err
 			}
 		}
+		if s.options.MemoryOnly {
+			prepared[i] = atlas.Source{Data: data, Charset: source.chars, Name: source.face.Name, Custom: source.custom}
+			continue
+		}
 		path := filepath.Join(s.work, fmt.Sprintf("atlas-source-%s-%d.font", jobKey(job.custom.Digest, source.face.Digest, source.chars), i))
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			return nil, err
@@ -201,22 +304,31 @@ func (s *buildState) prepareAtlasSources(job atlasJob) ([]atlas.Source, error) {
 }
 
 func (s *buildState) atlases(generate atlasGenerator) error {
-	chinese, err := chineseUIKit(s.inv)
-	if err != nil {
-		return err
-	}
-	s.report.MixedChineseUICharacters = len(chinese)
-
+	var err error
+	// Each sheet starts from its own baked keys. Characters of another language
+	// are not copied in, so the game's own fallback still finds them.
 	bakedByArchive := make(map[string][]*inventory.Resource)
 	for _, use := range s.atlasUses {
 		bakedByArchive[use.Archive] = append(bakedByArchive[use.Archive], use.Baked)
 	}
 	keysByArchive := make(map[string][]uint32, len(bakedByArchive))
 	for archive, baked := range bakedByArchive {
-		group, _ := inventory.AtlasGroup(archive)
-		keysByArchive[archive], err = archiveKeys(baked, atlasExtraKeys(group, chinese))
+		keys, err := archiveKeys(baked, nil)
 		if err != nil {
 			return err
+		}
+		keysByArchive[archive] = keys
+	}
+	if s.options.CompleteSC {
+		extra := make([]uint32, 0, 9000)
+		for _, cp := range coverage.Set(s.options.SCCoverage) {
+			extra = append(extra, uint32(cp))
+		}
+		for archive, keys := range keysByArchive {
+			if archive != scArchive {
+				continue
+			}
+			keysByArchive[archive] = mergeKeyList(keys, extra)
 		}
 	}
 
@@ -225,35 +337,78 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 	useJobs := make([]int, len(s.atlasUses))
 	extraKeys := make([][]uint32, len(s.atlasUses))
 	for i, use := range s.atlasUses {
-		custom := s.styled[use.Template.Digest]
+		custom := s.styledFor(use.Archive, use.Template)
 		if custom == nil {
 			return fmt.Errorf("missing styled atlas template %q", use.Template.Name)
 		}
-		withChinese := use.Group == "sc" || use.Group == "tc" || use.Group == "latin"
+		withChinese := use.Group == "sc" || use.Group == "tc"
 		original := atlasOriginals(s.inv, use.Archive, use.Group, withChinese)
 		sort.SliceStable(original, func(a, b int) bool {
 			return distance(int(original[a].Weight), int(use.Template.Weight)) < distance(int(original[b].Weight), int(use.Template.Weight))
 		})
 		// Match runtime-font fallback order: siblings fill gaps before the game.
-		original = append(s.familyFallbacks(custom, int(use.Template.Weight)), original...)
+		family := s.family
+		if own := s.langSources[use.Group]; len(own) > 0 {
+			family = nil
+			for _, src := range own {
+				family = append(family, src.face)
+			}
+		}
+		fallbacks, overridden := s.slotFallbacks[use.Archive+"/"+use.Template.Digest]
+		if overridden {
+			family = fallbacks // these are the actual imported siblings for this slot
+		} else {
+			fallbacks = familyFallbacks(family, custom, int(use.Template.Weight))
+		}
+		original = append(fallbacks, original...)
+		if s.atlasMode(use.Group) == "complete" {
+			original = append(original, s.fallbackChain(original)...)
+		}
 		keys := keysByArchive[use.Archive]
+		if extra := s.cjkExtraKeys(use, keys); len(extra) > 0 {
+			keys = mergeKeyList(keys, extra)
+		}
 		sources := effectiveSources(custom, original, keys)
+		imported := userFaces(custom, family)
+		if use.Group == "latin" {
+			sources = preferGamePunctuation(sources, gameFaces(original, custom, family), imported)
+		}
 		for i := range sources {
-			if _, prepared := s.familyPixel[sources[i].face.Digest]; prepared {
+			if imported[sources[i].face.Digest] {
 				// Family faces already went through custom preparation; preserve
 				// their authored spacing and avoid original-font cleanup a second time.
 				sources[i].custom = true
 			}
 		}
-		id := atlasJobID(custom, keys, sources)
+		width, height, err := originalAtlasSize(use.Texture)
+		if err != nil {
+			return err
+		}
+		if inOriginalSlots(use.Group) {
+			// Glyphs are packed freely, then moved into the original slots.
+			width, height = 0, 0
+		}
+		id := atlasJobID(custom, keys, sources) + fmt.Sprintf("|%d|%d", width, height)
 		j, ok := jobIDs[id]
 		if !ok {
 			j = len(jobs)
 			jobIDs[id] = j
-			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, sources: sources})
+			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, sources: sources, width: width, height: height})
 		}
 		useJobs[i] = j
-		extraKeys[i] = atlasExtraKeys(use.Group, chinese)
+		bakedKeys, err := atlas.GlyphKeys(use.Baked.Payload)
+		if err != nil {
+			return err
+		}
+		have := make(map[uint32]bool, len(bakedKeys))
+		for _, cp := range bakedKeys {
+			have[cp] = true
+		}
+		for _, cp := range keys {
+			if !have[cp] {
+				extraKeys[i] = append(extraKeys[i], cp)
+			}
+		}
 	}
 
 	s.report.Performance["unique_atlases"] = len(jobs)
@@ -263,7 +418,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 	}
 
 	executable := s.options.AtlasExecutable
-	if executable == "" && s.options.BinDir != "" {
+	if !s.options.MemoryOnly && executable == "" && s.options.BinDir != "" {
 		for _, candidate := range []string{filepath.Join(s.options.BinDir, "msdf-atlas-gen.exe"), filepath.Join(s.options.BinDir, "vendor", "msdf-atlas-gen", "msdf-atlas-gen.exe"), filepath.Join(s.options.BinDir, "..", "..", "vendor", "msdf-atlas-gen", "msdf-atlas-gen.exe")} {
 			if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
 				executable = candidate
@@ -292,10 +447,12 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 					keys = append(keys, rune(cp))
 				}
 			}
-			result, err := generate(ctx, fontSources[index], atlas.Options{Executable: executable, WorkDir: s.work, Keys: keys, Threads: threads, RawPixels: true})
+			result, err := generate(ctx, fontSources[index], atlas.Options{Executable: executable, WorkDir: s.work, Keys: keys, Threads: threads, RawPixels: true, Width: job.width, Height: job.height})
 			if err != nil {
 				return atlasOutput{}, err
 			}
+			// The weight is already in the styled source (synthetic emphasis or
+			// a real bold face), so the sheet is not thickened again here.
 			pixels, err := atlas.TexturePixels(result.Image)
 			if err != nil {
 				return atlasOutput{}, err
@@ -312,22 +469,98 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 	for i, use := range s.atlasUses {
 		out := outputs[useJobs[i]]
 		result := out.result
-		w, h := result.Image.Bounds().Dx(), result.Image.Bounds().Dy()
-		glyphs, err := atlas.ReplaceGlyphTable(use.Baked.Payload, w, h, result.Glyphs, extraKeys[i]...)
-		if err != nil {
-			return err
+		applyUserSpaceToNBSP(result.Glyphs, s.styledFor(use.Archive, use.Template))
+		var glyphs []byte
+		var slots *atlas.SlotReport
+		sheet, pixels := result.Image, out.pixels
+		if inOriginalSlots(use.Group) {
+			placed, err := s.placeInOriginalSlots(use, result)
+			if err != nil {
+				return err
+			}
+			glyphs, sheet, pixels, slots = placed.table, placed.sheet, placed.pixels, &placed.report
+		} else {
+			glyphs, err = atlas.ReplaceMatchingGlyphTable(use.Baked.Payload, sheet.Bounds().Dx(), sheet.Bounds().Dy(), result.Glyphs, result.Kerning, extraKeys[i]...)
+			if err != nil {
+				return err
+			}
 		}
+		w, h := sheet.Bounds().Dx(), sheet.Bounds().Dy()
 		if err = s.put(use.Baked, glyphs, nil, nil); err != nil {
 			return err
 		}
-		main, stream, gpu, err := atlas.TextureParts(use.Texture.Payload, result.Image, out.pixels)
+		main, stream, gpu, err := atlas.TextureParts(use.Texture.Payload, sheet, pixels)
 		if err != nil {
 			return err
 		}
 		if err = s.put(use.Texture, main, stream, gpu); err != nil {
 			return err
 		}
-		s.report.Atlases = append(s.report.Atlases, AtlasReport{result.Report, use.Archive, use.Group, w, h, len(result.Glyphs), fmt.Sprintf("%016x", use.Baked.Entry.NameID), fmt.Sprintf("%016x", use.Texture.Entry.NameID), use.Template.Name, int(use.Template.Weight), s.styled[use.Template.Digest].Digest})
+		s.report.Atlases = append(s.report.Atlases, AtlasReport{result.Report, use.Archive, use.Group, w, h, len(result.Glyphs), fmt.Sprintf("%016x", use.Baked.Entry.NameID), fmt.Sprintf("%016x", use.Texture.Entry.NameID), use.Template.Name, int(use.Template.Weight), s.styledFor(use.Archive, use.Template).Digest, slots})
+		if s.options.CompleteSC && use.Archive == scArchive {
+			s.report.SCTables = append(s.report.SCTables, SCTableReport{
+				ID: fmt.Sprintf("%016x", use.Baked.Entry.NameID), Mode: "custom",
+				OriginalGlyphs: originalGlyphCount(use.Baked.Payload), AddedGlyphs: len(result.Glyphs),
+				Width: w, Height: h,
+				Fallbacks: yingHeiFallbacks(jobs[useJobs[i]].sources),
+			})
+		}
 	}
+	s.report.ModeSizes = append(s.report.ModeSizes, s.modeSizes()...)
 	return nil
+}
+
+// inOriginalSlots reports the groups whose sheets keep their shipping layout:
+// Latin and Cyrillic glyphs are redrawn into their original slots, never added
+// or moved, so the sheet's size and every key's position stay the same.
+func inOriginalSlots(group string) bool { return group == "latin" || group == "ru" }
+
+type slotPlacement struct {
+	table  []byte
+	sheet  *image.NRGBA
+	pixels []byte
+	report atlas.SlotReport
+}
+
+// placeInOriginalSlots draws the generated glyphs into the original sheet. A
+// missing original level 0 starts from a blank sheet of the original size.
+func (s *buildState) placeInOriginalSlots(use inventory.AtlasSelection, result *atlas.Result) (slotPlacement, error) {
+	original := levelZero(use.Texture)
+	if original == nil {
+		width, height, err := originalAtlasSize(use.Texture)
+		if err != nil {
+			return slotPlacement{}, err
+		}
+		original = image.NewNRGBA(image.Rect(0, 0, width, height))
+	}
+	table, sheet, report, err := atlas.PlaceInOriginalSlots(use.Baked.Payload, original, result.Image, result.Glyphs)
+	if err != nil {
+		return slotPlacement{}, err
+	}
+	pixels, err := atlas.TexturePixels(sheet)
+	if err != nil {
+		return slotPlacement{}, err
+	}
+	return slotPlacement{table, sheet, pixels, report}, nil
+}
+
+func (s *buildState) modeSizes() []ModeSize {
+	var out []ModeSize
+	for _, group := range []string{"sc", "tc", "jp", "ko"} {
+		if _, ok := s.selected[group]; !ok {
+			continue
+		}
+		original := 0
+		for _, use := range s.atlasUses {
+			if use.Group == group {
+				original += originalGlyphCount(use.Baked.Payload)
+			}
+		}
+		custom := 0
+		if s.base != nil {
+			custom = len(s.base.Chars)
+		}
+		out = append(out, estimateModes(group, original, custom)...)
+	}
+	return out
 }

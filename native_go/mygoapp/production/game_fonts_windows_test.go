@@ -50,9 +50,8 @@ func TestGameFontsReadAndOriginalPreview(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(b.userData, "Fonts")); !os.IsNotExist(err) {
 		t.Fatal("original game font imported as a user font")
 	}
-	files, err := os.ReadDir(filepath.Join(b.userData, "Work"))
-	if err != nil || len(files) != 0 {
-		t.Fatal("original font temporary file leaked")
+	if _, err := os.Stat(filepath.Join(b.userData, "Work")); !os.IsNotExist(err) {
+		t.Fatal("original preview created a working directory", err)
 	}
 	req.GameFolder += "-changed"
 	if _, err := b.Preview(context.Background(), req); err == nil {

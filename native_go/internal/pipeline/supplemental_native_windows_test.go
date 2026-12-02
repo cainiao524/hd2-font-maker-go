@@ -22,6 +22,7 @@ var supplementalSourceCharacters = []rune{'Z', 0x03a9, 0x0416, 0x636e, 0x4e2d, 0
 
 func TestV13ScopeNeverSelectsAuxiliaryGroups(t *testing.T) {
 	inv, options := v13ScopeFixture(t)
+	widenTextures(inv, 256)
 	options.Languages = []string{"latin", "sc", "tc", "jp", "ko"}
 	generator := &fakeAtlas{}
 	report, err := build(context.Background(), inv, &fakeOps{}, options, nil, generator.generate)
@@ -93,6 +94,7 @@ func TestNativeV13GlyphPathScopeAndLayout(t *testing.T) {
 		t.Fatalf("fixture source does not shape AV ligature/kern: %v", err)
 	}
 	inv, options := v13ScopeFixture(t)
+	widenTextures(inv, 256)
 	if err = os.WriteFile(options.FontPath, source, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +124,9 @@ func TestNativeV13GlyphPathScopeAndLayout(t *testing.T) {
 		if r.Kind != "ttf" || len(r.Faces) != 1 || !coverage[r.Faces[0].Group].Selected {
 			continue
 		}
+		if r.Archive == "0de4b81e19a79aa8" {
+			continue
+		}
 		_, payload, _, _ := savedResource(t, files, r.Archive, r.Entry.NameID)
 		if len(payload) < 16 {
 			t.Fatalf("truncated native font %s", r.Archive)
@@ -145,7 +150,7 @@ func TestNativeV13GlyphPathScopeAndLayout(t *testing.T) {
 	}
 	verifyUnselectedRuntimeSlots(t, inv, files, coverage)
 
-	_, payload, _, _ := savedResource(t, files, "0de4b81e19a79aa8", 4)
+	_, payload, _, _ := savedResource(t, files, "41c8eff8188e4862", 4)
 	if err = supplementalVerifyShaping(t, processor, payload[16:]); err != nil {
 		t.Fatalf("generated native font lost AV ligature/kern: %v", err)
 	}

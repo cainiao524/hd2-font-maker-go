@@ -50,7 +50,10 @@ func TestGlyphKeysLayout(t *testing.T) {
 }
 
 func TestReplaceGlyphTable(t *testing.T) {
-	original := tableFixture([]uint32{65, 0, 66, 65}, 2)
+	original := tableFixture([]uint32{65, 0, 66, 67, 65}, 2)
+	// U+0043 has ink in the original sheet; U+0000 and U+0042 are advance-only.
+	putFloat(original, 88+4*5+28*3+8, 6)
+	putFloat(original, 88+4*5+28*3+12, 7)
 	before := bytes.Clone(original)
 	g := Glyph{Unicode: 65, Advance: 1, AtlasBounds: &Bounds{Left: 2, Top: 3, Right: 10, Bottom: 15}, PlaneBounds: &Bounds{Left: 0.25, Top: -0.5}}
 	glyphs := map[rune]Glyph{'?': {Advance: 0.5}, 'A': g, ' ': {Advance: 0.25}}
@@ -61,11 +64,13 @@ func TestReplaceGlyphTable(t *testing.T) {
 	if !bytes.Equal(original, before) {
 		t.Fatal("mutated original table")
 	}
+	// U+0043 and the extra U+570B have no new glyph and no blank original row,
+	// so they are left out for the game's fallback rather than drawn as '?'.
 	keys, err := GlyphKeys(out)
-	if err != nil || !reflect.DeepEqual(keys, []uint32{0, 32, 65, 66, 0x570b}) {
+	if err != nil || !reflect.DeepEqual(keys, []uint32{0, 32, 65, 66}) {
 		t.Fatalf("keys=%v err=%v", keys, err)
 	}
-	if len(out) != 248 || !bytes.Equal(out[:8], original[:8]) {
+	if len(out) != 216 || !bytes.Equal(out[:8], original[:8]) {
 		t.Fatal("bad header/size")
 	}
 	for off, want := range map[int]float64{8: 32, 12: 40, 16: 24, 20: 1.0 / 64, 24: 1.0 / 128, 36: 8, 64: 16} {
@@ -73,24 +78,71 @@ func TestReplaceGlyphTable(t *testing.T) {
 			t.Errorf("field %d=%g want %g", off, got, want)
 		}
 	}
-	for off, want := range map[int]uint32{68: 5, 72: 88, 76: 0, 80: 248, 84: 0} {
+	for off, want := range map[int]uint32{68: 4, 72: 88, 76: 0, 80: 216, 84: 0} {
 		if got := binary.LittleEndian.Uint32(out[off:]); got != want {
 			t.Errorf("field %d=%d want %d", off, got, want)
 		}
 	}
+	rows := 88 + 4*len(keys)
 	wantA := [7]float64{2, 3, 8, 12, 8, -24, 32}
 	for i, want := range wantA {
-		if got := readFloat(out, 88+20+28*2+4*i); got != want {
+		if got := readFloat(out, rows+28*2+4*i); got != want {
 			t.Errorf("A[%d]=%g want %g", i, got, want)
 		}
 	}
-	for _, i := range []int{0, 3, 4} {
-		if !bytes.Equal(out[40:68], out[108+28*i:136+28*i]) {
-			t.Fatalf("missing key %d did not use default", keys[i])
+	for _, i := range []int{0, 3} {
+		for field := 0; field < 6; field++ {
+			if got := readFloat(out, rows+28*i+4*field); got != 0 {
+				t.Errorf("blank key %d field %d=%g", keys[i], field, got)
+			}
+		}
+		if got := readFloat(out, rows+28*i+24); math.Abs(got-19.2) > 1e-4 {
+			t.Errorf("blank key %d advance=%g, want the original 9.6 rescaled", keys[i], got)
 		}
 	}
-	if got := readFloat(out, 108+28+24); got != 8 {
+	if got := readFloat(out, rows+28+24); got != 8 {
 		t.Errorf("space advance=%g", got)
+	}
+}
+
+func TestBakedKerningRecord(t *testing.T) {
+	original := tableFixture([]uint32{'A', 'V'}, 0)
+	glyphs := map[rune]Glyph{'?': {Advance: 0.5}, 'A': {Advance: 0.6}, 'V': {Advance: 0.7}}
+	kerns := []Kerning{
+		{Left: 'V', Right: 'A', Advance: -0.1},
+		{Left: 'A', Right: 'V', Advance: -0.05},
+		{Left: 'A', Right: 'V', Advance: -0.9},
+		{Left: 'A', Right: 'Z', Advance: -0.2},
+		{Left: 'A', Right: 'A', Advance: 0},
+	}
+	out, err := ReplaceGlyphTableWithKerning(original, 64, 64, glyphs, kerns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := GlyphKeys(out)
+	if err != nil || !reflect.DeepEqual(keys, []uint32{'A', 'V'}) {
+		t.Fatalf("keys=%v err=%v", keys, err)
+	}
+	if got := binary.LittleEndian.Uint32(out[76:]); got != 2 {
+		t.Fatalf("kern count = %d", got)
+	}
+	kernAt := 88 + 32*len(keys)
+	if binary.LittleEndian.Uint32(out[80:]) != uint32(kernAt) || len(out) != kernAt+24 {
+		t.Fatalf("kern section = %d len %d", binary.LittleEndian.Uint32(out[80:]), len(out))
+	}
+	// Sorted, first pair wins, missing and zero pairs are dropped. Advance is ems × 32 px.
+	want := []struct {
+		left, right uint32
+		advance     float64
+	}{{'A', 'V', -1.6}, {'V', 'A', -3.2}}
+	for i, row := range want {
+		off := kernAt + 12*i
+		if binary.LittleEndian.Uint32(out[off:]) != row.left || binary.LittleEndian.Uint32(out[off+4:]) != row.right {
+			t.Fatalf("pair %d = U+%04X U+%04X", i, binary.LittleEndian.Uint32(out[off:]), binary.LittleEndian.Uint32(out[off+4:]))
+		}
+		if got := readFloat(out, off+8); math.Abs(got-row.advance) > 1e-4 {
+			t.Fatalf("pair %d advance = %g, want %g", i, got, row.advance)
+		}
 	}
 }
 

@@ -5,6 +5,9 @@
 #include "include/core/SkPathBuilder.h"
 #include "include/core/SkPathIter.h"
 #include "include/core/SkPaint.h"
+#ifdef HD2_STATIC_GEOMETRY
+#include "src/core/SkStroke.h"
+#endif
 #include "include/core/SkPathUtils.h"
 #include "include/pathops/SkPathOps.h"
 #include <algorithm>
@@ -215,6 +218,13 @@ int hd_path_process(const HDCommand* input,uint64_t count,const HDOptions* optio
         if(options->radius!=0 && !p.isEmpty()) {
             const bool expand=options->radius>0;
             const auto op=expand ? kUnion_SkPathOp : kDifference_SkPathOp;
+#ifdef HD2_STATIC_GEOMETRY
+            // Call the same stroker used by FillPathWithPaint with an identity
+            // matrix, no path effects, stroke-only and resolution scale 1.
+            SkStroke pen;pen.setWidth(std::fabs(options->radius)*2);
+            pen.setCap(SkPaint::kRound_Cap);pen.setJoin(options->pixel_grid?SkPaint::kMiter_Join:SkPaint::kRound_Join);pen.setMiterLimit(2);pen.setDoFill(false);pen.setResScale(1);
+            SkPathBuilder stroke;pen.strokePath(p,&stroke);
+#else
             SkPaint paint;
             paint.setStyle(SkPaint::kStroke_Style);
             paint.setStrokeWidth(std::fabs(options->radius)*2);
@@ -223,6 +233,7 @@ int hd_path_process(const HDCommand* input,uint64_t count,const HDOptions* optio
             paint.setStrokeMiter(2);
             SkPathBuilder stroke;
             if(!skpathutils::FillPathWithPaint(p,paint,&stroke))return 2;
+#endif
             auto strokec=encode(stroke.detach());
             auto filled=Op(p,path(strokec),op);
             if(!filled) {

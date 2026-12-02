@@ -1,0 +1,11 @@
+HD2 Font Maker 2.2.8-single.1 · Windows x64
+
+产物为单一 PE，不带原生 DLL / atlas EXE。HarfBuzz 14.6.0、Skia (skia-pathops 0.9.2)、FreeType 2.13.3、msdf-atlas-gen 1.4 和 msdfgen 1.13 静态链接。PE 导入表只列 Windows 的 KERNEL32 和 Universal CRT API sets。Win32 文件选择窗口开启 FOS_DONTADDTORECENT；另存为同时开启 FOS_NOTESTFILECREATE。内嵌许可证可通过 --licenses 输出。
+
+本机原版 build 25480438，用户 5.otf (MJNgaiPRC-Medium)，配合游戏字重，关闭轮廓整理进行同设置对照。启动实际 GUI 并导入字体、等待预览、正常关闭；用同一 EXE 读取游戏生成新简中 ZIP，然后重试已有文件名。另在生产后端走原版与自定义预览（含轮廓整理），生成简中和繁中 ZIP。
+
+使用 Windows 目录变更通知监测隔离的 EXE 目录、工作和输出目录、TEMP、LOCALAPPDATA、APPDATA；从 GUI 启动到实际 EXE 导出、重名失败，只记录到目标 ZIP 的一次创建。EXE 旁无附属文件；导出进程采样未见子进程，读入的字体和已存在的 ZIP 哈希保持不变。观察的简中导出约 21 秒，工作集峰值约 1910 MiB；不是对系统 Prefetch、分页、杀毒或第三方外壳自身行为的保证。
+
+与 2.2.8-preview.5 对照，简中包 6 个与繁中包 9 个游戏补丁成员（主档、stream、gpu_resources）逐字节相同。简中包 2 张简中图集；繁中包 2 张繁中＋3 张共用西文，西文保持 1024×256；俄文没有改动。静态版本和旧版 Go 测试、go vet 通过。测试覆盖了中止清理、新文件独占写入、字号 / 合成字重、字体集合及内存内的双源图集，对比了单文件与旧 helper 的字形度量、像素、字距。未经游戏内截图验收。
+
+繁中例：原版两张字表各有 2,958 个条目，其中 U+4E00..U+9FFF 汉字 2,815 个；5.otf 自身覆盖其中 1,757 个。在默认追加模式下导出两张图集各绘制 6,601 个字符，其中 5,529 来自 5.otf，含追加的新字。其余 1,072 个：正文 1,059 来自 MJNgaiHK-Medium、13 来自 Ying Hei；粗体 1,070 来自 XiangHe Hei TC Bold、2 来自 Ying Hei。只读原字表也确认「級戰備」在这两张原版表已有而 5.otf 没有，「超地球略配」在 5.otf 已有。未进行简繁转换。

@@ -29,33 +29,27 @@ func faceStyleName(s FaceStyle, fallback string) string {
 	return fallback
 }
 
-// familyOf combines compatible static faces from explicitly selected files.
-// With no extra files, it only searches the selected collection. Variable
-// faces use their own axes and never borrow a static family.
+// familyOf collects every face in explicitly imported files. Family, width,
+// slope and variable axes do not restrict manual weight assignments.
 func familyOf(path string, faces []FontFace, selected FontFace, extra ...FontInfo) []FamilyFace {
 	members := []FamilyFace{candidate(path, selected)}
-	if len(selected.Axes) > 0 {
-		return members
-	}
 	// Faces of equal weight all stay: they may cover different characters.
 	id := familyFaceID
 	seen := map[string]bool{id(members[0]): true}
 	add := func(m FamilyFace) {
-		if !seen[id(m)] && inventory.SameFamily(styleOf(selected.Style), styleOf(m.Style)) {
+		if !seen[id(m)] {
 			seen[id(m)] = true
 			members = append(members, m)
 		}
 	}
 	for _, face := range faces {
-		if face.Index != selected.Index && len(face.Axes) == 0 {
+		if face.Index != selected.Index {
 			add(candidate(path, face))
 		}
 	}
 	for _, info := range extra {
 		for _, face := range info.Faces {
-			if len(face.Axes) == 0 {
-				add(candidate(info.Path, face))
-			}
+			add(candidate(info.Path, face))
 		}
 	}
 	return members
@@ -83,7 +77,11 @@ func (a *application) applyFamily(members []FamilyFace) {
 		return
 	}
 	primary := 0
-	if a.settings.MatchWeights {
+	compatible := true
+	for _, member := range members {
+		compatible = compatible && inventory.SameFamily(styleOf(members[0].Style), styleOf(member.Style))
+	}
+	if a.settings.MatchWeights && compatible {
 		weights := make([]uint16, len(members))
 		for i, m := range members {
 			weights[i] = uint16(m.Style.Weight)
@@ -99,6 +97,11 @@ func (a *application) applyFamily(members []FamilyFace) {
 		}
 	}
 	a.settings.Font.WeightFaces = nil
+	a.settings.Font.RawWeights = nil
+	// Independent body and title fonts initially follow their import order.
+	if !compatible && len(members) == 2 && members[0].Path != members[1].Path {
+		a.settings.Font.WeightFaces = map[int]int{400: 0, 500: 0, 700: 1}
+	}
 	a.settings.Font.SingleFontWeight = 0
 	a.sourceFace = source
 }
@@ -108,18 +111,24 @@ func (a *application) members() []FamilyFace {
 	return append([]FamilyFace{a.sourceFace}, a.settings.Font.Family...)
 }
 
-// Imported files are stored in Fonts/<sha256>/<original filename>. A renamed
-// copy in that same content-addressed store is still the same face. This also
-// recognizes duplicate entries in settings saved by older versions, without
-// reading large font files on the UI thread.
+// StoredFontLocation recognizes the portable Fonts/<sha256>/<filename> layout.
+// The digest is a lookup key; the backend verifies the bytes before recovery.
+func StoredFontLocation(path string) (userData, hash string) {
+	dir := filepath.Dir(filepath.Clean(path))
+	hash = filepath.Base(dir)
+	fonts := filepath.Dir(dir)
+	if len(hash) == 64 && strings.EqualFold(filepath.Base(fonts), "Fonts") {
+		if _, err := hex.DecodeString(hash); err == nil {
+			return filepath.Dir(fonts), strings.ToLower(hash)
+		}
+	}
+	return "", ""
+}
+
 func familyFaceID(face FamilyFace) string {
 	path := filepath.Clean(face.Path)
-	dir := filepath.Dir(path)
-	hash := filepath.Base(dir)
-	if len(hash) == 64 && strings.EqualFold(filepath.Base(filepath.Dir(dir)), "Fonts") {
-		if _, err := hex.DecodeString(hash); err == nil {
-			path = "sha256:" + strings.ToLower(hash)
-		}
+	if _, hash := StoredFontLocation(path); hash != "" {
+		path = "sha256:" + hash
 	}
 	return fmt.Sprintf("%s#%d", path, face.FaceIndex)
 }
@@ -151,6 +160,22 @@ func remapWeightFaces(previous FontSelection, members []FamilyFace) map[int]int 
 	return pins
 }
 
+// A single-font pin at zero means "as drawn", unlike a family pin, which
+// only chooses the face. Preserve the mode when a file list becomes one face.
+func singleFacePins(previous FontSelection, pins map[int]int) map[int]int {
+	if len(previous.Family) > 0 {
+		for tier, index := range pins {
+			if index >= 0 && !previous.RawWeights[tier] {
+				delete(pins, tier)
+			}
+		}
+	}
+	if len(pins) == 0 {
+		return nil
+	}
+	return pins
+}
+
 type weightRow struct {
 	Target int
 	Source string
@@ -163,68 +188,59 @@ type weightRow struct {
 func (a *application) weightRows() []weightRow {
 	var rows []weightRow
 	members := a.members()
-	variable := false
-	for _, face := range a.faces {
-		if a.isSource(face) {
-			for _, axis := range face.Axes {
-				if axis.Tag == "wght" {
-					variable = true
-					base, ok := a.settings.Font.Axes["wght"]
-					if !ok {
-						base = axis.Default
-					}
-					for _, target := range weightTargets {
-						value := max(axis.Min, min(axis.Max, base+float32(target-400)))
-						rows = append(rows, weightRow{target, members[0].Name, a.t("weight.variable", "value", fmt.Sprint(value)), "variable"})
-					}
-				}
-			}
-		}
-	}
-	if variable {
-		return rows
-	}
+	variableBase := len(a.memberAxes(members[0])) != 0
 	weights := make([]uint16, len(members))
-	for i, m := range members {
-		weights[i] = uint16(m.Style.Weight)
+	for i, member := range members {
+		weights[i] = uint16(member.Style.Weight)
 	}
 	for _, target := range weightTargets {
-		index, emphasis := inventory.PickFace(weights, a.settings.Font.WeightFaces, target)
-		method := ""
-		if len(members) == 1 {
-			emphasis, method = inventory.SingleFontEmphasis(a.settings.Font.SingleFontWeight, target, a.settings.Font.WeightFaces)
-			index = 0
-		}
-		if index < 0 {
+		asDrawn := a.settings.Font.RawWeights[target]
+		index, _, method := inventory.ResolveWeight(weights, a.settings.Font.WeightFaces, target, a.settings.Font.SingleFontWeight, a.settings.MatchWeights, asDrawn, variableBase)
+		row := weightRow{target, members[index].Name, a.t("weight.native"), "native"}
+		if !a.settings.MatchWeights || asDrawn {
+			rows = append(rows, row)
 			continue
 		}
-		row := weightRow{target, members[index].Name, a.t("weight.native"), "native"}
-		switch {
-		case len(members) == 1 && method == "synthetic_reduction":
+		switch method {
+		case "synthetic_reduction", "family_synthetic_reduction":
 			row.Badge, row.Kind = a.t("weight.synthetic_thin"), "reduction"
-		case len(members) == 1 && method == "synthetic_emphasis":
+		case "synthetic_emphasis", "family_synthetic_emphasis":
 			row.Badge, row.Kind = a.t("weight.synthetic"), "synthetic"
-		case len(members) != 1 && emphasis > 0:
-			row.Badge, row.Kind = a.t("weight.synthetic"), "synthetic"
+		}
+		for _, axis := range a.memberAxes(members[index]) {
+			if axis.Tag != "wght" {
+				continue
+			}
+			base := axis.Default
+			if value, ok := a.settings.Font.Axes["wght"]; index == 0 && ok {
+				base = value
+			}
+			value := inventory.WeightCoordinate(axis.Min, axis.Default, axis.Max, base, target, len(members) > 1)
+			row.Badge, row.Kind = a.t("weight.variable", "value", fmt.Sprint(value)), "variable"
+			break
 		}
 		rows = append(rows, row)
 	}
 	return rows
 }
 
-// familyLine summarizes where the faces came from for the font card.
-func (a *application) familyLine() string {
-	members := a.members()
-	if len(members) == 1 {
-		return filepath.Base(members[0].Path)
+func (a *application) memberAxes(member FamilyFace) []AxisInfo {
+	basePath := a.facesPath
+	if basePath == "" {
+		basePath = a.settings.Font.Path
 	}
-	files := map[string]bool{}
-	var styles []string
-	for _, m := range members {
-		files[m.Path] = true
-		styles = append(styles, strings.TrimSpace(m.Style.Subfamily))
+	infos := append([]FontInfo{{Path: basePath, Faces: a.faces}}, a.importedFonts...)
+	for _, info := range infos {
+		if info.Path != member.Path {
+			continue
+		}
+		for _, face := range info.Faces {
+			if face.Index == member.FaceIndex {
+				return face.Axes
+			}
+		}
 	}
-	return a.t("font.family_files", "count", fmt.Sprint(len(files)), "styles", a.list(styles))
+	return nil
 }
 
 // autoModName names the package after the font family unless the user named it.
@@ -273,24 +289,7 @@ func (a *application) memberLabels() []string {
 	return labels
 }
 
-// hasOtherFaces reports whether the imported file holds faces the family does
-// not use, such as italics, other widths or other families, which only the
-// face menu can select. Without weight matching, every collection face is
-// selected through that menu.
+// hasOtherFaces enables choosing a different primary face of a collection.
 func (a *application) hasOtherFaces() bool {
-	if !a.settings.MatchWeights && len(a.faces) > 1 {
-		return true
-	}
-	used := map[int]bool{}
-	for _, m := range a.members() {
-		if m.Path == a.facesPath {
-			used[m.FaceIndex] = true
-		}
-	}
-	for _, face := range a.faces {
-		if !used[face.Index] {
-			return true
-		}
-	}
-	return false
+	return len(a.faces) > 1
 }

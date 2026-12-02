@@ -250,7 +250,7 @@ func TestNativeRawGenerateParity(t *testing.T) {
 				t.Fatal("fixture did not exercise MTSDF alpha distance values")
 			}
 			entries, err := os.ReadDir(opts.WorkDir)
-			if err != nil || len(entries) != 0 {
+			if (err != nil && !os.IsNotExist(err)) || len(entries) != 0 {
 				t.Fatalf("temporary atlas files retained: %v %v", entries, err)
 			}
 		})

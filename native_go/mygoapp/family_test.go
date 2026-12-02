@@ -60,7 +60,7 @@ func TestCollectionKeepsEqualWeightFaces(t *testing.T) {
 	other := regular
 	other.Index, other.Style.Family = 4, "Other"
 	members := familyOf("font.ttc", []FontFace{regular, supplement, bold, italic, other}, regular)
-	if len(members) != 3 || members[1].FaceIndex != 1 || members[2].FaceIndex != 2 {
+	if len(members) != 5 || members[1].FaceIndex != 1 || members[2].FaceIndex != 2 || !members[3].Style.Italic || members[4].Style.Family != "Other" {
 		t.Fatalf("collection members: %+v", members)
 	}
 }
@@ -81,7 +81,8 @@ func TestSingleFontWeightChoicePersistsAndResetsForNewFont(t *testing.T) {
 	if inventory.SingleFontAnchor(a.settings.Font.SingleFontWeight) != 500 {
 		t.Fatal("new single font did not default to medium")
 	}
-	tt := ui.NewTester(a.view, 1140, 1100)
+	tt := ui.NewTester(a.view, 1140, 1800)
+	clickEditor(t, tt, a.t("weight.source"))
 	if output := os.Getenv("HD2_MYGO_SCREENSHOTS"); output != "" {
 		savePNG(t, filepath.Join(output, "single-default-medium.png"), tt.Image())
 	}

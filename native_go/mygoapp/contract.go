@@ -58,19 +58,28 @@ type FontInfo struct {
 type FontSelection struct {
 	Path      string `json:"path"`
 	FaceIndex int    `json:"face_index"`
+	// ImportedGroup marks language groups assembled from the imported faces.
+	// Legacy language fonts can also refer to a file outside that selection.
+	ImportedGroup bool `json:"imported_group,omitempty"`
 	// SelectedFiles records an explicit multi-file import. Older Family entries
 	// without this list must not restore directory-discovered files.
 	SelectedFiles []string `json:"selected_files,omitempty"`
 	// Axes are OpenType design coordinates, shared by preview and generation.
 	// Missing values mean the font's own defaults.
 	Axes map[string]float32 `json:"axes,omitempty"`
-	// Family lists the other static faces of the selected face's family, and
-	// WeightFaces pins weight rows (see pipeline.Options).
+	// Family lists other imported faces. WeightFaces pins each row's source.
 	Family      []FamilyFace `json:"family,omitempty"`
 	WeightFaces map[int]int  `json:"weight_faces,omitempty"`
+	RawWeights  map[int]bool `json:"raw_weights,omitempty"`
 	// SingleFontWeight assigns a lone static face to 400, 500, or 700.
 	// Zero means Medium (500); family faces and variable axes ignore it.
 	SingleFontWeight int `json:"single_font_weight,omitempty"`
+}
+
+// AssignedSources distinguishes explicit selections from stale automatically
+// discovered siblings in older settings.
+func (font FontSelection) AssignedSources() bool {
+	return len(font.Family) > 0 && (len(font.SelectedFiles) > 1 || len(font.WeightFaces) > 0)
 }
 
 type BuildRequest struct {
@@ -85,6 +94,24 @@ type BuildRequest struct {
 	// ModName is the package name mod managers show; it also derives the
 	// package GUID, so differently named packages can be kept side by side.
 	ModName string `json:"mod_name"`
+	// CompleteSC fills the Simplified Chinese UI atlases. SCCoverage "gb2312"
+	// uses only GB2312; empty uses 通用规范汉字表 plus GB2312.
+	CompleteSC bool   `json:"complete_sc,omitempty"`
+	SCCoverage string `json:"sc_coverage,omitempty"`
+	// AtlasModes is append or complete for sc, tc, jp, and ko. Empty means append.
+	AtlasModes map[string]string `json:"atlas_modes,omitempty"`
+	// SlotKeep marks language.role slots that stay on the original font.
+	SlotKeep map[string]bool `json:"slot_keep,omitempty"`
+	// LangFonts is an optional font for one language. An empty path inherits
+	// the main font. SlotBind may inherit, keep the original, choose a tier,
+	// or directly use an imported face (adapt:N / raw:N; legacy face:N).
+	LangFonts         map[string]FontSelection `json:"lang_fonts,omitempty"`
+	SlotBind          map[string]string        `json:"slot_bind,omitempty"`
+	ReplaceEmoji      bool                     `json:"replace_emoji,omitempty"`
+	ReplaceSteelworks bool                     `json:"replace_steelworks,omitempty"`
+	ReplaceIlluminate bool                     `json:"replace_illuminate,omitempty"`
+	ReplaceCyborg     bool                     `json:"replace_cyborg,omitempty"`
+	StripEmptyGlyphs  bool                     `json:"strip_empty_glyphs,omitempty"`
 }
 
 type PreviewRequest struct {
@@ -95,16 +122,22 @@ type PreviewRequest struct {
 	// Weight is the game weight row to preview (400, 500 or 700); zero keeps
 	// the bold preview MatchWeights has always shown.
 	Weight int
-	Width  int
-	Height int
+	// SourceIndex is one based, or zero to use a weight row. It is independent
+	// of that row's pin and RawWeights mode. AllFamily includes language fallbacks.
+	SourceIndex          int
+	SourceRaw, AllFamily bool
+	Width                int
+	Height               int
 	// GameFontID selects an original game face for preview only.
 	GameFolder string
 	GameFontID string
 }
 
 type GameFont struct {
-	ID   string
-	Name string
+	ID     string
+	Name   string
+	Slots  []string
+	Weight int
 }
 
 type GameFontBackend interface {
@@ -114,6 +147,7 @@ type GameFontBackend interface {
 type PreviewResult struct {
 	Image             image.Image
 	MissingCharacters int
+	FaceName          string
 }
 
 type Progress struct {
@@ -139,10 +173,12 @@ type BuildResult struct {
 type Options struct {
 	Backend      Backend
 	SettingsPath string
-	Locale       string
-	InitialFont  string
-	Width        int
-	Height       int
+	// SessionOnly disables persistence and suggests a new ZIP beside the executable.
+	SessionOnly bool
+	Locale      string
+	InitialFont string
+	Width       int
+	Height      int
 	// Demo visibly marks an explicit demonstration session. It never enables
 	// a backend by itself.
 	Demo bool

@@ -1,108 +1,37 @@
-param([string]$Go, [switch]$SkipBuild)
+# The returned FileInfo is the entire Windows release asset set. Never upload dist/*.
+param([string]$Go, [string]$UcrtBin = 'C:\msys64\ucrt64\bin', [string]$WinRes, [int]$Jobs = 4, [switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
-$projectRoot = $PSScriptRoot
-$versionText = [IO.File]::ReadAllText((Join-Path $projectRoot 'native_go/mygoapp/axes.go'))
-$version = [regex]::Match($versionText, 'const Version = "([0-9]+\.[0-9]+\.[0-9]+)"').Groups[1].Value
-if (!$version) { throw 'Application version was not found' }
-$validationFile = "VALIDATION-$version.zh-CN.txt"
-if (!$SkipBuild) {
-    if (!$Go) { $Go = Join-Path $projectRoot '.toolchains/go1.27.4/go/bin/go.exe' }
+if (!$Go) {
+    $Go = Join-Path $PSScriptRoot '.toolchains/go1.27.4/go/bin/go.exe'
     if (!(Test-Path -LiteralPath $Go)) { $Go = (Get-Command go.exe -ErrorAction Stop).Source }
-    & (Join-Path $projectRoot 'test.ps1') -Go $Go
 }
-
-$bin = Join-Path $projectRoot 'native_go/mygoapp/bin'
-$exe = Get-Item -LiteralPath (Join-Path $bin 'HD2FontMaker.exe')
-if ($exe.VersionInfo.FileVersion -ne "$version.0" -or $exe.VersionInfo.ProductVersion -ne "$version.0") {
-    throw 'The executable version does not match the source; rebuild resources and the application'
+if (!$SkipBuild) {
+    & (Join-Path $PSScriptRoot 'test.ps1') -Go $Go -WinRes $WinRes -UcrtBin $UcrtBin -Jobs $Jobs | Out-Host
 }
-$dist = Join-Path $projectRoot 'dist'
-$stage = Join-Path $projectRoot ('.local-snapshot/package-' + [guid]::NewGuid().ToString('N'))
-$windowsStage = Join-Path $stage 'Windows'
-$sourceStage = Join-Path $stage 'Source'
-New-Item -ItemType Directory -Force -Path $dist,$windowsStage,$sourceStage | Out-Null
-
-function Copy-PackageFile([string]$Source, [string]$Destination) {
-    New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($Destination)) | Out-Null
-    Copy-Item -LiteralPath $Source -Destination $Destination
+$versionSource = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'native_go/internal/release/version.go')
+$version = [regex]::Match($versionSource, 'const Version = "([0-9]+\.[0-9]+\.[0-9]+)"').Groups[1].Value
+$exe = Get-Item -LiteralPath (Join-Path $PSScriptRoot 'dist/HD2FontMaker.exe')
+if (!$version -or $exe.VersionInfo.FileVersion -ne "$version.0" -or $exe.VersionInfo.ProductVersion -ne $version) {
+    throw "Executable version does not match the release source ($version)"
 }
-
-foreach ($relative in @('HD2FontMaker.exe','hd2harfbuzz.dll','hd2skia.dll','skia.dll',
-    'NATIVE_THIRD_PARTY_NOTICES.txt','HARFBUZZ-LICENSE.txt',
-    'vendor/msdf-atlas-gen/msdf-atlas-gen.exe','vendor/LICENSE-msdf-atlas-gen.txt','vendor/LICENSE-msdfgen.txt')) {
-    Copy-PackageFile (Join-Path $bin $relative) (Join-Path $windowsStage $relative)
+$metadata = & $Go version -m $exe.FullName
+if ($LASTEXITCODE -or !($metadata -match '\bbuild\s+-tags=singleexe\s*$')) { throw 'Not a singleexe build' }
+$imports = & (Join-Path $UcrtBin 'objdump.exe') -p $exe.FullName
+if ($LASTEXITCODE) { throw 'Unable to inspect executable imports' }
+$dlls = @($imports | ForEach-Object { if ($_ -match 'DLL Name:\s*(\S+)') { $Matches[1] } })
+# The statically linked x64 build imports only the Windows kernel and UCRT.
+if (!$dlls.Count -or ($dlls | Where-Object { $_ -notmatch '^(kernel32|api-ms-win-crt-[a-z0-9-]+)\.dll$' })) {
+    throw "Unexpected PE import table: $($dlls -join ', ')"
 }
-foreach ($relative in @('LICENSE','RELEASE_NOTES.md',$validationFile)) {
-    Copy-PackageFile (Join-Path $projectRoot $relative) (Join-Path $windowsStage $relative)
-}
-Copy-Item -LiteralPath (Join-Path $projectRoot 'native_go/LICENSES') -Destination (Join-Path $windowsStage 'licenses') -Recurse
-$instructions = @"
-HD2 Font Maker $version - Windows x64
-
-Extract the entire archive to a writable folder outside the game directory.
-Run HD2FontMaker.exe and keep the DLLs, vendor folder and license notices beside it.
-No Python, Go or WebView installation is required to run this application.
-
-Select the game folder, import your font, choose resource groups and output a ZIP.
-Select several font files with Ctrl/Shift or drop them together to match same-family weights.
-Only selected files are imported; internal TTC/OTC faces also match automatically.
-Selections survive restart. Selecting one file clears the previous batch.
-Neighboring files are never scanned; legacy directory-discovered sources are removed.
-Weight matching and outline processing are separate options.
-Install the generated font ZIP with your mod manager. The tool does not install it.
-Use only one font mod replacing the same game resources at a time.
-
-Existing users may keep their UserData folder. This archive contains no UserData,
-personal fonts, game resources or generated font mods.
-See RELEASE_NOTES.md and $validationFile for changes and test limits.
-"@
-[IO.File]::WriteAllText((Join-Path $windowsStage 'README.txt'), $instructions, [Text.UTF8Encoding]::new($false))
-
-# Export only repository source inputs, including the reviewed uncommitted files.
-$sourceFiles = @(git -C $projectRoot -c core.quotepath=false ls-files --cached --others --exclude-standard)
-if ($LASTEXITCODE -or !$sourceFiles.Count) { throw 'A Git checkout is required to collect the source package' }
-foreach ($relative in ($sourceFiles | Sort-Object -Unique)) {
-    if ($relative -match '(^|/)(\.git|\.toolchains|\.local-snapshot|UserData|dist|test-output)(/|$)') {
-        throw "Private/build state cannot be packaged: $relative"
-    }
-    $path = [IO.Path]::GetFullPath((Join-Path $projectRoot $relative))
-    if (!$path.StartsWith($projectRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Source path leaves the checkout: $relative"
-    }
-    $item = Get-Item -LiteralPath $path
-    if ($item.LinkType) { throw "Source links need explicit packaging support: $relative" }
-    Copy-PackageFile $path (Join-Path $sourceStage $relative)
-}
-
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-function Write-VerifiedZip([string]$Directory, [string]$Output) {
-    $temporary = $Output + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
-    [IO.Compression.ZipFile]::CreateFromDirectory($Directory, $temporary, [IO.Compression.CompressionLevel]::Optimal, $false)
-    $archive = [IO.Compression.ZipFile]::OpenRead($temporary)
-    try {
-        $expected = @(Get-ChildItem -LiteralPath $Directory -Recurse -File)
-        $entries = @($archive.Entries | Where-Object { $_.Name })
-        if ($entries.Count -ne $expected.Count) { throw 'ZIP member count does not match staging' }
-        foreach ($entry in $entries) {
-            $source = Join-Path $Directory $entry.FullName
-            $stream = $entry.Open()
-            $sha = [Security.Cryptography.SHA256]::Create()
-            try { $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
-            finally { $stream.Dispose(); $sha.Dispose() }
-            if ($digest -ne (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash) {
-                throw "ZIP readback differs: $($entry.FullName)"
-            }
+# Trimpath alone does not remove local Go module replacements or native __FILE__.
+$binaryText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe.FullName))
+foreach ($localPath in @($PSScriptRoot, [Environment]::GetFolderPath('UserProfile'))) {
+    if (!$localPath) { continue }
+    foreach ($spelling in @($localPath, $localPath.Replace('\', '/'))) {
+        if ($binaryText.IndexOf($spelling, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw 'Release contains a local checkout or profile path'
         }
-    } finally { $archive.Dispose() }
-    Move-Item -LiteralPath $temporary -Destination $Output -Force
+    }
 }
-
-$windowsZip = Join-Path $dist "HD2-Font-Maker-$version-Windows.zip"
-$sourceZip = Join-Path $dist "HD2-Font-Maker-$version-Source.zip"
-Write-VerifiedZip $windowsStage $windowsZip
-Write-VerifiedZip $sourceStage $sourceZip
-$checksums = foreach ($path in @($windowsZip,$sourceZip)) {
-    (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($path)
-}
-[IO.File]::WriteAllText((Join-Path $dist "HD2-Font-Maker-$version-SHA256SUMS.txt"), ($checksums -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
-Get-Item -LiteralPath $windowsZip,$sourceZip | Select-Object Name,Length,FullName
+Write-Host "v$version  $($exe.Name)  $($exe.Length) bytes  SHA-256 $((Get-FileHash -LiteralPath $exe.FullName).Hash)"
+$exe
