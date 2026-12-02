@@ -1,4 +1,4 @@
-HD2 Font Maker 2.2.7-test6 native edition
+HD2 Font Maker 2.2.7-test7 native edition
 
 Project-owned code is MIT-licensed. Retain the attribution in LICENSE.
 Third-party components retain their own licenses, reproduced in licenses/.

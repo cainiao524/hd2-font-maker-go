@@ -50,9 +50,10 @@ type Options struct {
 	// MaxWidth caps an automatic sheet. Zero uses MaxAtlasWidth. Ignored when
 	// Width is set, because the sheet then uses the original game width.
 	MaxWidth int
-	// Width and Height lock the sheet to the original texture. Width never
-	// grows. Height starts at Height and increases, including to a
-	// non-power-of-two, until the glyphs fit. The game loads those tall sheets.
+	// Width and Height start the sheet at the original texture size. Height
+	// increases, including to a non-power-of-two, until the glyphs fit; the
+	// game loads those tall sheets. Only past the 16384 px height limit does
+	// the width double.
 	Width    int
 	Height   int
 	Progress func(string)
@@ -265,21 +266,33 @@ func Generate(ctx context.Context, sources []Source, opts Options) (*Result, err
 	return nil, last
 }
 
+// maxSheetSide is the largest texture side the generator is asked for.
+const maxSheetSide = 16384
+
 // growHeight keeps the original width and lengthens the sheet until the glyphs
-// fit. The added height is not forced to a power of two.
+// fit. The added height is not forced to a power of two. A sheet that would
+// pass maxSheetSide in height doubles its width and starts over at the
+// original height instead.
 func growHeight(run func(width, height int) (*Result, error), width, height int) (*Result, error) {
-	if width < 1 || width > 16384 {
+	if width < 1 || width > maxSheetSide {
 		return nil, fmt.Errorf("atlas width %d is not usable", width)
 	}
 	if height < 1 {
 		height = width
 	}
+	start := height
 	var last error
-	for attempt := 0; attempt < 40 && height <= 16384; attempt++ {
+	for attempt := 0; attempt < 80; attempt++ {
+		if height > maxSheetSide {
+			if width*2 > maxSheetSide {
+				break
+			}
+			width, height = width*2, start
+		}
 		result, err := run(width, height)
 		if err == nil {
 			if got := result.Image.Bounds().Dx(); got != width {
-				return nil, fmt.Errorf("atlas width %d does not match the original %d", got, width)
+				return nil, fmt.Errorf("atlas width %d does not match the requested %d", got, width)
 			}
 			return result, nil
 		}

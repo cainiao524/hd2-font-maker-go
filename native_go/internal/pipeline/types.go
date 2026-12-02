@@ -178,6 +178,8 @@ type AtlasReport struct {
 	OriginalFace string `json:"original_face"`
 	TargetWeight int    `json:"target_weight"`
 	CustomSHA256 string `json:"custom_sha256"`
+	// OriginalSlots is set for a sheet redrawn in its shipping layout.
+	OriginalSlots *atlas.SlotReport `json:"original_slots,omitempty"`
 }
 
 type FontVerification struct {

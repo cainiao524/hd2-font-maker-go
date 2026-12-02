@@ -193,13 +193,20 @@ func (s *buildState) cjkExtraKeys(group string, have []uint32) []uint32 {
 	if face := s.langFace[group]; face != nil {
 		chars = face.Chars
 	}
+	// Append takes only the custom font's characters inside the language's
+	// standard set, so a full CJK font still fits the original sheet width.
+	standard := coverage.ForLanguage(group)
+	inStandard := make(map[rune]bool, len(standard))
+	for _, cp := range standard {
+		inStandard[cp] = true
+	}
 	for cp := range chars {
-		if s.canDraw(cp, group, mode) {
+		if inStandard[cp] && s.canDraw(cp, group, mode) {
 			add(cp)
 		}
 	}
 	if mode == "complete" {
-		for _, cp := range coverage.ForLanguage(group) {
+		for _, cp := range standard {
 			if s.canDraw(cp, group, mode) {
 				add(cp)
 			}

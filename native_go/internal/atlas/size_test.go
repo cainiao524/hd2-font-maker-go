@@ -1,0 +1,37 @@
+package atlas
+
+import (
+	"errors"
+	"image"
+	"testing"
+)
+
+func sheet(width, height int) *Result {
+	return &Result{Image: image.NewNRGBA(image.Rect(0, 0, width, height))}
+}
+
+func TestGrowHeightWidensOnlyPastTheLimit(t *testing.T) {
+	var sizes [][2]int
+	run := func(width, height int) (*Result, error) {
+		sizes = append(sizes, [2]int{width, height})
+		if width < 4096 {
+			return nil, errors.New("Error: Could not fit 19420 out of 30764 glyphs into the atlas.")
+		}
+		return sheet(width, height), nil
+	}
+	result, err := growHeight(run, 2048, 2304)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := result.Image.Bounds(); b.Dx() != 4096 || b.Dy() != 2304 {
+		t.Fatalf("sheet = %v, want 4096 wide from the original height", b)
+	}
+	for _, size := range sizes {
+		if size[0] == 2048 && size[1] > maxSheetSide {
+			t.Fatalf("asked for %v, past the height limit", size)
+		}
+	}
+	if last := sizes[len(sizes)-2]; last[0] != 2048 {
+		t.Fatalf("widened before reaching the height limit: %v", sizes)
+	}
+}

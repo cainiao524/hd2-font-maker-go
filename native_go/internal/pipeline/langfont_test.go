@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 
 	"hd2font/native/internal/atlas"
@@ -168,7 +169,9 @@ func TestAppendUsesTheLanguageFont(t *testing.T) {
 		t.Fatal(err)
 	}
 	scPath := options.FontPath + ".sc.ttf"
-	scFont, err := syntheticFont("SC Extra", 500, 1000, []rune{'?', 'A', 0x9f98})
+	// U+4E8C is in the Simplified standard set; U+9F98 is not, so append
+	// takes only the first.
+	scFont, err := syntheticFont("SC Extra", 500, 1000, []rune{'?', 'A', 0x4e8c, 0x9f98})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,10 +190,10 @@ func TestAppendUsesTheLanguageFont(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, cp := range keys {
-		if cp == 0x9f98 {
-			return
-		}
+	if !slices.Contains(keys, uint32(0x4e8c)) {
+		t.Fatalf("append did not take the language font's extra character: %U", keys)
 	}
-	t.Fatalf("append did not take the language font's extra character: %U", keys)
+	if slices.Contains(keys, uint32(0x9f98)) {
+		t.Fatalf("append took U+9F98 from outside the standard set: %U", keys)
+	}
 }

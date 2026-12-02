@@ -225,6 +225,7 @@ func (s *buildState) overrideSlot(archive string, original *inventory.Face, lang
 	if err != nil {
 		return err
 	}
+	required := styled.Chars
 	if s.options.StripEmptyGlyphs {
 		stripped, removed, err := stripEmptyGlyphs(registered)
 		if err != nil {
@@ -232,12 +233,13 @@ func (s *buildState) overrideSlot(archive string, original *inventory.Face, lang
 		}
 		if len(removed) > 0 {
 			registered = stripped
+			required = withoutRunes(required, removed)
 			s.noteEmpty(original.Name, removed)
 		}
 	}
 	key := archive + "/" + original.Digest
 	s.slotStyled[key] = styled
-	s.slotRepl[key] = replacement{data: registered, metrics: metrics, required: styled.Chars}
+	s.slotRepl[key] = replacement{data: registered, metrics: metrics, required: required}
 	return nil
 }
 

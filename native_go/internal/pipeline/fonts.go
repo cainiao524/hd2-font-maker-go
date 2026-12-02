@@ -338,6 +338,9 @@ func (s *buildState) fonts() error {
 			}
 			if len(removed) > 0 {
 				data = stripped
+				// Readback checks what the saved font must still map: the
+				// stripped blanks are left out on purpose.
+				converted.required = withoutRunes(converted.required, removed)
 				s.noteEmpty(original.Name, removed)
 			}
 		}

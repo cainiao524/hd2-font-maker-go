@@ -49,6 +49,19 @@ func stripEmptyGlyphs(data []byte) ([]byte, []rune, error) {
 	return out, removed, nil
 }
 
+// withoutRunes copies set without the removed codepoints. The set may be
+// shared by several replacements, so it is never changed in place.
+func withoutRunes(set map[rune]struct{}, removed []rune) map[rune]struct{} {
+	out := make(map[rune]struct{}, len(set))
+	for cp := range set {
+		out[cp] = struct{}{}
+	}
+	for _, cp := range removed {
+		delete(out, cp)
+	}
+	return out
+}
+
 // legitimatelyEmpty reports codepoints whose outline is allowed to be blank:
 // spaces, the rest of Unicode White_Space, and zero-width characters.
 func legitimatelyEmpty(cp rune) bool {

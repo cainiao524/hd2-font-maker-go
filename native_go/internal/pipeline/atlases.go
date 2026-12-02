@@ -378,6 +378,10 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		if err != nil {
 			return err
 		}
+		if inOriginalSlots(use.Group) {
+			// Glyphs are packed freely, then moved into the original slots.
+			width, height = 0, 0
+		}
 		id := atlasJobID(custom, keys, sources) + fmt.Sprintf("|%d|%d", width, height)
 		j, ok := jobIDs[id]
 		if !ok {
@@ -463,22 +467,33 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		out := outputs[useJobs[i]]
 		result := out.result
 		applyUserSpaceToNBSP(result.Glyphs, s.styledFor(use.Archive, use.Template))
-		w, h := result.Image.Bounds().Dx(), result.Image.Bounds().Dy()
-		glyphs, err := atlas.ReplaceMatchingGlyphTable(use.Baked.Payload, w, h, result.Glyphs, result.Kerning, extraKeys[i]...)
-		if err != nil {
-			return err
+		var glyphs []byte
+		var slots *atlas.SlotReport
+		sheet, pixels := result.Image, out.pixels
+		if inOriginalSlots(use.Group) {
+			placed, err := s.placeInOriginalSlots(use, result)
+			if err != nil {
+				return err
+			}
+			glyphs, sheet, pixels, slots = placed.table, placed.sheet, placed.pixels, &placed.report
+		} else {
+			glyphs, err = atlas.ReplaceMatchingGlyphTable(use.Baked.Payload, sheet.Bounds().Dx(), sheet.Bounds().Dy(), result.Glyphs, result.Kerning, extraKeys[i]...)
+			if err != nil {
+				return err
+			}
 		}
+		w, h := sheet.Bounds().Dx(), sheet.Bounds().Dy()
 		if err = s.put(use.Baked, glyphs, nil, nil); err != nil {
 			return err
 		}
-		main, stream, gpu, err := atlas.TextureParts(use.Texture.Payload, result.Image, out.pixels)
+		main, stream, gpu, err := atlas.TextureParts(use.Texture.Payload, sheet, pixels)
 		if err != nil {
 			return err
 		}
 		if err = s.put(use.Texture, main, stream, gpu); err != nil {
 			return err
 		}
-		s.report.Atlases = append(s.report.Atlases, AtlasReport{result.Report, use.Archive, use.Group, w, h, len(result.Glyphs), fmt.Sprintf("%016x", use.Baked.Entry.NameID), fmt.Sprintf("%016x", use.Texture.Entry.NameID), use.Template.Name, int(use.Template.Weight), s.styledFor(use.Archive, use.Template).Digest})
+		s.report.Atlases = append(s.report.Atlases, AtlasReport{result.Report, use.Archive, use.Group, w, h, len(result.Glyphs), fmt.Sprintf("%016x", use.Baked.Entry.NameID), fmt.Sprintf("%016x", use.Texture.Entry.NameID), use.Template.Name, int(use.Template.Weight), s.styledFor(use.Archive, use.Template).Digest, slots})
 		if s.options.CompleteSC && use.Archive == scArchive {
 			s.report.SCTables = append(s.report.SCTables, SCTableReport{
 				ID: fmt.Sprintf("%016x", use.Baked.Entry.NameID), Mode: "custom",
@@ -490,6 +505,40 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 	}
 	s.report.ModeSizes = append(s.report.ModeSizes, s.modeSizes()...)
 	return nil
+}
+
+// inOriginalSlots reports the groups whose sheets keep their shipping layout:
+// Latin and Cyrillic glyphs are redrawn into their original slots, never added
+// or moved, so the sheet's size and every key's position stay the same.
+func inOriginalSlots(group string) bool { return group == "latin" || group == "ru" }
+
+type slotPlacement struct {
+	table  []byte
+	sheet  *image.NRGBA
+	pixels []byte
+	report atlas.SlotReport
+}
+
+// placeInOriginalSlots draws the generated glyphs into the original sheet. A
+// missing original level 0 starts from a blank sheet of the original size.
+func (s *buildState) placeInOriginalSlots(use inventory.AtlasSelection, result *atlas.Result) (slotPlacement, error) {
+	original := levelZero(use.Texture)
+	if original == nil {
+		width, height, err := originalAtlasSize(use.Texture)
+		if err != nil {
+			return slotPlacement{}, err
+		}
+		original = image.NewNRGBA(image.Rect(0, 0, width, height))
+	}
+	table, sheet, report, err := atlas.PlaceInOriginalSlots(use.Baked.Payload, original, result.Image, result.Glyphs)
+	if err != nil {
+		return slotPlacement{}, err
+	}
+	pixels, err := atlas.TexturePixels(sheet)
+	if err != nil {
+		return slotPlacement{}, err
+	}
+	return slotPlacement{table, sheet, pixels, report}, nil
 }
 
 func (s *buildState) modeSizes() []ModeSize {

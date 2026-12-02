@@ -1,6 +1,10 @@
-HD2 Font Maker 2.2.7-test6 native source
+HD2 Font Maker 2.2.7-test7 native source
 =========================================
 
+Version 2.2.7-test7 is a pre-release. CJK atlases append the custom
+font's characters within each language's standard set, a key no source
+draws is left out for the game's fallback, Latin and Cyrillic sheets
+keep their exact shipping size, and CJK sheets keep their width.
 Version 2.2.7-test6 is a pre-release. Blank CFF and CFF2 glyphs are
 removed from the cmap the same way blank TrueType glyphs are. Version 2.2.7-test5 is a pre-release. Each language can import its own
 font, and each weight slot binds to a 400, 500, or 700 tier. Version 2.2.7-test4 is a pre-release. The completion-mode control is a
