@@ -28,16 +28,11 @@ type atlasJob struct {
 	sources   []effectiveSource
 	width     int
 	height    int
-	bold      bool
-	original  *image.NRGBA
 }
 
 type atlasOutput struct {
-	result     *atlas.Result
-	pixels     []byte
-	boldOffset float64
-	origInk    float64
-	sourceInk  float64
+	result *atlas.Result
+	pixels []byte
 }
 
 type atlasSourceKey struct {
@@ -387,7 +382,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		if !ok {
 			j = len(jobs)
 			jobIDs[id] = j
-			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, sources: sources, width: width, height: height, bold: boldTable(use.Baked.Entry.NameID), original: levelZero(use.Texture)})
+			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, sources: sources, width: width, height: height})
 		}
 		useJobs[i] = j
 		bakedKeys, err := atlas.GlyphKeys(use.Baked.Payload)
@@ -445,18 +440,15 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			if err != nil {
 				return atlasOutput{}, err
 			}
-			var offset, origInk, sourceInk float64
-			if job.bold {
-				origInk, sourceInk, offset = boldMatch(job.original, result.Image)
-				atlas.ShiftDistance(result.Image, offset, atlas.PixelRange)
-			}
+			// The weight is already in the styled source (synthetic emphasis or
+			// a real bold face), so the sheet is not thickened again here.
 			pixels, err := atlas.TexturePixels(result.Image)
 			if err != nil {
 				return atlasOutput{}, err
 			}
 			result.PNG = nil
 			result.Metadata = nil
-			return atlasOutput{result, pixels, offset, origInk, sourceInk}, nil
+			return atlasOutput{result, pixels}, nil
 		})
 	}
 	outputs, err := runJobs(s.ctx, generators, s.options.Workers, s.stage("Generating MTSDF atlases"))
@@ -498,7 +490,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			s.report.SCTables = append(s.report.SCTables, SCTableReport{
 				ID: fmt.Sprintf("%016x", use.Baked.Entry.NameID), Mode: "custom",
 				OriginalGlyphs: originalGlyphCount(use.Baked.Payload), AddedGlyphs: len(result.Glyphs),
-				Width: w, Height: h, SourceInk: out.sourceInk, OriginalInk: out.origInk, BoldOffsetPixels: out.boldOffset,
+				Width: w, Height: h,
 				Fallbacks: yingHeiFallbacks(jobs[useJobs[i]].sources),
 			})
 		}

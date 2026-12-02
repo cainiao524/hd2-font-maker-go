@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"hd2font/native/internal/atlas"
@@ -61,6 +62,32 @@ func TestRussianRefusesMissingCyrillic(t *testing.T) {
 	options.Languages = []string{"ru"}
 	if _, err := build(context.Background(), inv, &fakeOps{}, options, nil, (&fakeAtlas{}).generate); err == nil {
 		t.Fatal("accepted a Russian font without the 66 cyrillic letters")
+	}
+}
+
+func TestKeptSlotKeepsItsAtlas(t *testing.T) {
+	inv, options := pipelineFixture(t)
+	options.Languages = []string{"sc", "latin"}
+	options.SlotKeep = map[string]bool{"sc.regular": true}
+	generator := &fakeAtlas{}
+	report, err := build(context.Background(), inv, &fakeOps{}, options, nil, generator.generate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range report.Atlases {
+		if a.Archive == scArchive {
+			t.Fatalf("kept Simplified slot was redrawn: %+v", a)
+		}
+	}
+	if len(report.Atlases) == 0 {
+		t.Fatal("the Latin sheet was not redrawn")
+	}
+	for _, sources := range generator.calls {
+		for _, source := range sources {
+			if strings.Contains(source.Name, "Ying Hei") {
+				t.Fatalf("an atlas was generated for the kept Ying Hei slot: %+v", sources)
+			}
+		}
 	}
 }
 

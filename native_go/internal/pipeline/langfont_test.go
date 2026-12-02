@@ -20,6 +20,10 @@ func TestSlotTierDefaultsAndRebind(t *testing.T) {
 	if got := DefaultSlotTier("latin.regular", 700); got != 400 {
 		t.Fatalf("latin regular tier = %d", got)
 	}
+	// Ying Hei PRC W5 is 500, the row the main font already fills unchanged.
+	if got := DefaultSlotTier("sc.regular", 0); got != 500 {
+		t.Fatalf("sc regular tier = %d", got)
+	}
 	if got := DefaultSlotTier("ko.yoon", 730); got != 700 {
 		t.Fatalf("korean tier follows OS/2 weight, got %d", got)
 	}

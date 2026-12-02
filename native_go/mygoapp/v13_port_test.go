@@ -9,7 +9,7 @@ import (
 )
 
 func TestV13PortSurface(t *testing.T) {
-	if Version != "2.2.7-test7" {
+	if Version != "2.2.7-test8" {
 		t.Fatalf("version = %q", Version)
 	}
 	if !slices.Equal(gameLanguages, []string{"sc", "tc", "latin", "ru", "jp", "ko"}) {

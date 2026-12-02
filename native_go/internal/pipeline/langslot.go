@@ -17,9 +17,10 @@ func DefaultSlotTier(slot string, weight int) int {
 	switch slot {
 	case "sc.bold", "tc.bold", "jp.bold", "latin.header", "ru.header":
 		return 700
-	case "sc.regular", "tc.regular", "jp.regular", "latin.regular":
+	case "tc.regular", "jp.regular", "latin.regular":
 		return 400
-	case "latin.medium", "ru.medium":
+	// Ying Hei PRC W5 is a 500 face, which is the row the main font fills.
+	case "sc.regular", "latin.medium", "ru.medium":
 		return 500
 	}
 	if weight > 0 {

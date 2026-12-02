@@ -1,6 +1,9 @@
-HD2 Font Maker 2.2.7-test7 native source
+HD2 Font Maker 2.2.7-test8 native source
 =========================================
 
+Version 2.2.7-test8 is a pre-release. A slot kept original keeps its
+baked sheet as well as its font file, and the Simplified regular slot
+defaults to the 500 row.
 Version 2.2.7-test7 is a pre-release. CJK atlases append the custom
 font's characters within each language's standard set, a key no source
 draws is left out for the game's fallback, Latin and Cyrillic sheets
