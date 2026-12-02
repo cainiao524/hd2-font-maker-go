@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
-	"os"
 	"sort"
 
 	"hd2font/native/internal/inventory"
@@ -31,7 +30,7 @@ func newWeightSource(face *inventory.Face, raw []byte, index int, weight uint16,
 }
 
 func (s *buildState) loadWeightSource(ctx context.Context, file FontFace, coords map[string]float32) (weightSource, error) {
-	raw, err := os.ReadFile(file.Path)
+	raw, err := s.readFont(ctx, file.Path)
 	if err != nil {
 		return weightSource{}, err
 	}
@@ -78,6 +77,10 @@ func (s *buildState) prepareFamily() error {
 	}
 	keep, pins := inventory.UniqueFaces(keys, s.options.WeightFaces)
 	s.options.WeightFaces = pins
+	if len(keep) != len(keys) {
+		_, indices := inventory.FaceIndexes(keys)
+		s.options.SlotBind = RemapImportedSlots(s.options.SlotBind, indices)
+	}
 	s.sources = nil
 	for _, index := range keep {
 		s.sources = append(s.sources, all[index])
@@ -99,21 +102,15 @@ type sourcePlan struct {
 	instance bool
 }
 
-func (s *buildState) planWeight(sources []weightSource, target, anchor int, pins map[int]int, rawRows map[int]bool, member int) sourcePlan {
+func (s *buildState) planWeight(sources []weightSource, target, anchor int, pins map[int]int, rawRows map[int]bool, direct int, slotRaw bool) sourcePlan {
 	weights := make([]uint16, len(sources))
 	for i, src := range sources {
 		weights[i] = src.weight
 	}
 	row := inventory.WeightRow(target)
-	asDrawn := rawRows[row] || member >= 0
-	index, emphasis, method := inventory.ResolveWeight(weights, pins, target, anchor, s.options.MatchWeights, asDrawn, len(sources[0].axes) > 0)
-	if member >= 0 {
-		// test8 face:N indexed the extra faces, excluding the primary, and
-		// fell back to the primary if that extra face was unavailable.
-		index, emphasis, method = 0, 0, "authored_static"
-		if member < len(sources)-1 {
-			index = member + 1
-		}
+	index, emphasis, method, asDrawn := inventory.ResolveSlotWeight(weights, pins, target, anchor, s.options.MatchWeights, rawRows[row], len(sources[0].axes) > 0, direct, slotRaw)
+	if direct >= 0 && slotRaw {
+		method = "authored_static"
 	}
 	src := sources[index]
 	plan := sourcePlan{source: src, emphasis: emphasis, method: method, coords: cloneAxes(src.coords)}

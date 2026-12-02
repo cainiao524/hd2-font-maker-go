@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,6 +11,37 @@ import (
 	"hd2font/native/internal/coverage"
 	"hd2font/native/internal/inventory"
 )
+
+func TestLatinDoesNotImplicitlyReplaceItsSteelworksWrapper(t *testing.T) {
+	inv, o := pipelineFixture(t)
+	// This verifies the wrapped font. The fixture's single-font synthetic
+	// Western sheet has no multi-font atlas binding and is not under test.
+	inv.Resources = slices.DeleteFunc(inv.Resources, func(r *inventory.Resource) bool {
+		return r.Archive == latinArchive && (r.Kind == "font" || r.Kind == "texture")
+	})
+	f := faceFixture(t, "Steelworks for HELLDIVERS 2", 400, '?', 'A')
+	inv.Faces[f.Digest] = f
+	inv.Groups["latin"] = append(inv.Groups["latin"], f)
+	inv.Groups["special"] = []*inventory.Face{f}
+	inv.Resources = append(inv.Resources, resourceFixture(latinArchive, "otf", 91, wrappedFont(f), f))
+	o.Languages = []string{"tc"}
+	for _, on := range []bool{false, true} {
+		o.ReplaceSteelworks = on
+		r, err := build(context.Background(), inv, &fakeOps{}, o, nil, (&fakeAtlas{}).generate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrote := false
+		for _, res := range r.Resources {
+			if res.Archive == latinArchive && res.ID == "000000000000005b" {
+				wrote = true
+			}
+		}
+		if wrote != on {
+			t.Fatal("Western routing overrode faction checkbox", on, wrote)
+		}
+	}
+}
 
 func TestLatinDoesNotTouchRussianArchive(t *testing.T) {
 	inv, options := pipelineFixture(t)

@@ -160,7 +160,7 @@ func TestNativeGenerate(t *testing.T) {
 		t.Fatalf("baked kern advance = %g px, want -1.6", got)
 	}
 	entries, err := os.ReadDir(work)
-	if err != nil || len(entries) != 0 {
+	if (err != nil && !os.IsNotExist(err)) || len(entries) != 0 {
 		t.Fatalf("temporary atlas files retained: %v %v", entries, err)
 	}
 	opts.Threads = 2

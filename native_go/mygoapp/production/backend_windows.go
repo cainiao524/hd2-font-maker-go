@@ -28,6 +28,7 @@ var ErrClosed = errors.New("native font backend is closed")
 type Backend struct {
 	binDir, userData  string
 	workers           int
+	sessionFonts      map[string][]byte // non-nil only in the single executable; guarded by mu
 	mu                sync.Mutex
 	closed            bool
 	nextJob           uint64
@@ -93,16 +94,38 @@ func (b *Backend) Close() error {
 	}
 	b.mu.Unlock()
 	b.wg.Wait()
+	b.mu.Lock()
+	clear(b.sessionFonts)
+	b.mu.Unlock()
 	return nil
 }
 
 func (b *Backend) InspectFont(ctx context.Context, path string) (mygoapp.FontInfo, error) {
+	return b.inspectSource(ctx, path, false)
+}
+
+func (b *Backend) InspectSavedFont(ctx context.Context, path string) (mygoapp.FontInfo, error) {
+	return b.inspectSource(ctx, path, true)
+}
+
+func (b *Backend) inspectSource(ctx context.Context, path string, saved bool) (mygoapp.FontInfo, error) {
 	ctx, done, err := b.begin(ctx)
 	if err != nil {
 		return mygoapp.FontInfo{}, err
 	}
 	defer done()
-	data, err := readSource(ctx, path)
+	var data []byte
+	if !saved && b.sessionFonts != nil {
+		// An explicit re-import snapshots the current bytes on disk again.
+		data, err = readSource(ctx, path)
+	} else if saved && b.sessionFonts == nil {
+		data, path, err = readSavedSource(ctx, b.userData, path)
+	} else {
+		data, err = b.readFont(ctx, path)
+		if err == nil {
+			err = b.verifyFont(path, data)
+		}
+	}
 	if err != nil {
 		return mygoapp.FontInfo{}, err
 	}
@@ -113,7 +136,7 @@ func (b *Backend) InspectFont(ctx context.Context, path string) (mygoapp.FontInf
 	if err := ctx.Err(); err != nil {
 		return mygoapp.FontInfo{}, err
 	}
-	stored, err := storeFont(ctx, b.userData, path, data)
+	stored, err := b.keepFont(ctx, path, data)
 	if err != nil {
 		return mygoapp.FontInfo{}, err
 	}
@@ -136,11 +159,11 @@ func (b *Backend) Preview(ctx context.Context, req mygoapp.PreviewRequest) (mygo
 		return mygoapp.PreviewResult{}, errors.New("font face index must be nonnegative")
 	}
 	req.Font.Axes = maps.Clone(req.Font.Axes)
-	data, err := readSource(ctx, req.Font.Path)
+	data, err := b.readFont(ctx, req.Font.Path)
 	if err != nil {
 		return mygoapp.PreviewResult{}, err
 	}
-	if err := verifyStoredSource(b.userData, req.Font.Path, data); err != nil {
+	if err := b.verifyFont(req.Font.Path, data); err != nil {
 		return mygoapp.PreviewResult{}, err
 	}
 	return b.deps.preview(ctx, data, req)
@@ -155,16 +178,16 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 	if key := mygoapp.ValidateRequest(req); key != "" {
 		return mygoapp.BuildResult{}, fmt.Errorf("%s", mygoapp.Translate("en", key))
 	}
-	if err := outsideGame(req.GameFolder, b.userData, req.OutputZIP); err != nil {
+	if err := b.checkOutput(req.GameFolder, req.OutputZIP); err != nil {
 		return mygoapp.BuildResult{}, err
 	}
 	var data []byte
 	if strings.TrimSpace(req.Font.Path) != "" {
-		data, err = readSource(ctx, req.Font.Path)
+		data, err = b.readFont(ctx, req.Font.Path)
 		if err != nil {
 			return mygoapp.BuildResult{}, err
 		}
-		if err = verifyStoredSource(b.userData, req.Font.Path, data); err != nil {
+		if err = b.verifyFont(req.Font.Path, data); err != nil {
 			return mygoapp.BuildResult{}, err
 		}
 	}
@@ -172,7 +195,7 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 	// the pipeline always reads this complete source, including every glyph.
 	stored := ""
 	if len(data) > 0 {
-		stored, err = storeFont(ctx, b.userData, req.Font.Path, data)
+		stored, err = b.keepFont(ctx, req.Font.Path, data)
 		if err != nil {
 			return mygoapp.BuildResult{}, err
 		}
@@ -180,14 +203,19 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 	// Only current explicit selections override the old unused-family rules.
 	var family []pipeline.FontFace
 	assigned := req.Font.AssignedSources()
-	if (assigned || req.MatchWeights) && len(req.Font.Family) > 0 {
+	direct := pipeline.NeedsSlotMembers(req.SlotBind, req.SlotKeep, req.Languages)
+	if (assigned || direct || req.MatchWeights) && len(req.Font.Family) > 0 {
 		axes, err := fontcore.VariableAxes(data, req.Font.FaceIndex)
 		if err != nil {
 			return mygoapp.BuildResult{}, err
 		}
-		if assigned || len(axes) == 0 {
-			if req.Font, err = b.uniqueFamily(ctx, data, req.Font); err != nil {
+		if assigned || direct || len(axes) == 0 {
+			var indices []int
+			if req.Font, indices, err = b.uniqueFamily(ctx, data, req.Font); err != nil {
 				return mygoapp.BuildResult{}, err
+			}
+			if indices != nil {
+				req.SlotBind = pipeline.RemapImportedSlots(req.SlotBind, indices)
 			}
 			if family, err = b.storedFamily(ctx, req.Font.Family); err != nil {
 				return mygoapp.BuildResult{}, err
@@ -208,7 +236,7 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 		return mygoapp.BuildResult{}, err
 	}
 	if inv.Catalog != nil {
-		if err := outsideGame(filepath.Dir(inv.Catalog.Data), b.userData, req.OutputZIP); err != nil {
+		if err := b.checkOutput(filepath.Dir(inv.Catalog.Data), req.OutputZIP); err != nil {
 			return mygoapp.BuildResult{}, err
 		}
 	}
@@ -235,6 +263,12 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 	opts.BinDir = b.binDir
 	opts.WorkDir = filepath.Join(b.userData, "Work")
 	opts.AtlasExecutable = filepath.Join(b.binDir, "vendor", "msdf-atlas-gen", "msdf-atlas-gen.exe")
+	if b.sessionFonts != nil {
+		opts.MemoryOnly = true
+		opts.WorkDir = ""
+		opts.AtlasExecutable = ""
+		opts.ReadFont = b.readFont
+	}
 	opts.Family = family
 	opts.AssignedSources = assigned
 	opts.RawWeights = maps.Clone(req.Font.RawWeights)
@@ -308,18 +342,27 @@ func (b *Backend) build(ctx context.Context, inv *inventory.Inventory, opts pipe
 // the selected font, and returns the paths the pipeline reads.
 func (b *Backend) storedFamily(ctx context.Context, faces []mygoapp.FamilyFace) ([]pipeline.FontFace, error) {
 	var out []pipeline.FontFace
+	copies := map[string]string{}
 	for _, face := range faces {
-		data, err := readSource(ctx, face.Path)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if path, ok := copies[face.Path]; ok {
+			out = append(out, pipeline.FontFace{Path: path, FaceIndex: face.FaceIndex})
+			continue
+		}
+		data, err := b.readFont(ctx, face.Path)
 		if err != nil {
 			return nil, err
 		}
-		if err := verifyStoredSource(b.userData, face.Path, data); err != nil {
+		if err := b.verifyFont(face.Path, data); err != nil {
 			return nil, err
 		}
-		stored, err := storeFont(ctx, b.userData, face.Path, data)
+		stored, err := b.keepFont(ctx, face.Path, data)
 		if err != nil {
 			return nil, err
 		}
+		copies[face.Path] = stored
 		out = append(out, pipeline.FontFace{Path: stored, FaceIndex: face.FaceIndex})
 	}
 	return out, nil

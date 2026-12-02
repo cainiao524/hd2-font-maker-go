@@ -19,17 +19,15 @@ func TestAdvancedPanelsCollapsedAndOpen(t *testing.T) {
 		}
 	}
 	a.settings.Languages = []string{"sc", "latin"}
+	a.groupScope = "sc"
 	tt := ui.NewTester(a.view, 1200, 3200)
-	if !tt.HasText(a.t("adv.summary.original")) && !tt.HasText("全部保持原版") {
-		// The selected languages customize their slots, so the summary is the custom count.
-	}
 	if !tt.HasText("字重槽位") || !tt.HasText("补字模式") || !tt.HasText("表情字体") {
 		t.Fatalf("collapsed panels missing: %v", tt.Texts())
 	}
 	if tt.HasText("XiangHe SC Bold") || tt.HasText("补全") {
 		t.Fatal("slot details or mode buttons are visible while the panel is collapsed")
 	}
-	assertSummaryBesideHeader(t, tt.Texts(), "字重槽位", "5 项已自定义", "补字模式")
+	assertSummaryBesideHeader(t, tt.Texts(), "字重槽位", "沿用字重分配", "补字模式")
 	assertSummaryBesideHeader(t, tt.Texts(), "补字模式", "追加", "表情字体")
 	reveal(t, tt, "字重槽位")
 	savePanelShot(t, tt, "gui-panels-collapsed.png")
@@ -46,10 +44,10 @@ func TestAdvancedPanelsCollapsedAndOpen(t *testing.T) {
 		}
 		tt.Advance(400 * time.Millisecond)
 	}
-	if !tt.HasText("XiangHe SC Bold") || !tt.HasText("Nimbus Bold") || !tt.HasText("用自定义粗体 700（人工加粗）") {
+	if !tt.HasText("XiangHe SC Bold") || tt.HasText("Nimbus Bold") || tt.HasText("MOT-Folk Pro B") {
 		t.Fatalf("expanded slots missing: %v", tt.Texts())
 	}
-	if !tt.HasText("NotoSansCJK-Regular.ttc") || !tt.HasText("NotoSansCJK-Bold.ttc") || !tt.HasText("用 本语言字体 · 粗体 700") {
+	if !tt.HasText("NotoSansCJK-Regular.ttc") || tt.HasText("NotoSansCJK-Bold.ttc") || !tt.HasText("用 本语言字体 · 粗体 700") {
 		t.Fatalf("language fonts or bindings missing: %v", tt.Texts())
 	}
 	if tt.HasText("Supermolot") {
@@ -66,7 +64,7 @@ func TestAdvancedPanelsCollapsedAndOpen(t *testing.T) {
 	if a.settings.AtlasModes["sc"] != "complete" || !tt.HasText("再补全该语言的标准字表") {
 		t.Fatal("selected completion mode is not still shown")
 	}
-	reveal(t, tt, "粗体 · XiangHe SC Bold")
+	reveal(t, tt, "标题 · XiangHe SC Bold")
 	savePanelShot(t, tt, "gui-panels-expanded.png")
 }
 

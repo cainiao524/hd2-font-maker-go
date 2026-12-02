@@ -46,7 +46,7 @@ func (s *buildState) styles() error {
 	var jobs []func(context.Context) (styledFace, error)
 	for i, original := range s.templates {
 		weight := int(original.Weight)
-		plan := s.planWeight(s.sources, weight, s.options.SingleFontWeight, s.options.WeightFaces, s.options.RawWeights, -1)
+		plan := s.planWeight(s.sources, weight, s.options.SingleFontWeight, s.options.WeightFaces, s.options.RawWeights, -1, false)
 		r := request{weight: weight, plan: plan, key: jobKey(plan.source.identity, plan.coords, plan.instance, plan.emphasis, plan.source.pixel)}
 		requests[i] = r
 		if _, ok := indices[r.key]; ok {

@@ -20,13 +20,19 @@ import (
 	"hd2font/native/mygoapp"
 )
 
+func sourceExtension(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".ttf", ".otf", ".ttc", ".otc":
+		return true
+	}
+	return false
+}
+
 func readSource(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".ttf", ".otf", ".ttc", ".otc":
-	default:
+	if !sourceExtension(path) {
 		return nil, errors.New("choose a TTF, OTF, TTC or OTC font")
 	}
 	data, err := os.ReadFile(path)
@@ -37,6 +43,60 @@ func readSource(ctx context.Context, path string) ([]byte, error) {
 		return nil, err
 	}
 	return data, nil
+}
+
+// Only saved paths may use this fallback. Never scan a user's import folder:
+// look inside the exact digest bucket in the current or saved portable store.
+func readSavedSource(ctx context.Context, userData, path string) ([]byte, string, error) {
+	_, hash := mygoapp.StoredFontLocation(path)
+	data, originalErr := readSource(ctx, path)
+	if originalErr == nil {
+		if hash != "" && digest(data) != hash {
+			return nil, "", fmt.Errorf("stored source font changed: %s", path)
+		}
+		return data, path, nil
+	}
+	if hash == "" || !errors.Is(originalErr, os.ErrNotExist) {
+		return nil, "", originalErr
+	}
+	dirs := []string{filepath.Join(userData, "Fonts", hash)}
+	if old := filepath.Dir(path); !strings.EqualFold(old, dirs[0]) {
+		dirs = append(dirs, old)
+	}
+	var mismatch string
+	for _, dir := range dirs {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		for _, e := range entries {
+			if !e.Type().IsRegular() || !sourceExtension(e.Name()) {
+				continue
+			}
+			candidate := filepath.Join(dir, e.Name())
+			data, err := readSource(ctx, candidate)
+			if errors.Is(err, os.ErrNotExist) {
+				continue // the entry disappeared since ReadDir
+			}
+			if err != nil {
+				return nil, "", err
+			}
+			if digest(data) == hash {
+				return data, candidate, nil
+			}
+			mismatch = candidate
+		}
+	}
+	if mismatch != "" {
+		return nil, "", fmt.Errorf("stored source font changed: %s", mismatch)
+	}
+	return nil, "", originalErr
 }
 
 // Inspection reads table metadata in Go, including CID CFF and CFF2 fonts;

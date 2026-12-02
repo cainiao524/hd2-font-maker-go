@@ -10,6 +10,9 @@ import (
 )
 
 type Options struct {
+	// MemoryOnly creates only a new, explicitly named output ZIP.
+	MemoryOnly      bool
+	ReadFont        func(context.Context, string) ([]byte, error)
 	FontPath        string
 	FaceIndex       int
 	Axes            map[string]float32
@@ -63,12 +66,13 @@ type Options struct {
 	LangFonts map[string]LangFont
 	// SlotBind overrides a slot. Empty uses that slot's default weight tier.
 	// "keep" leaves the original font. "400", "500" and "700" pick a tier.
-	// "face:N" uses family member N of that language's font.
+	// "face:N" is a legacy language-family extra. "adapt:N" and "raw:N"
+	// directly select an imported main-list face (base=0) just for this slot.
 	SlotBind map[string]string
 }
 
-// LangFont is one language's imported font. Family and weight fields match
-// the main font's and are used only when MatchWeights is on.
+// LangFont is one language's body/title group. Face pins select a design even
+// when adaptation is disabled; the matching switch only changes the drawing.
 type LangFont struct {
 	Path             string
 	FaceIndex        int

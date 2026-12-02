@@ -11,7 +11,9 @@ import (
 	"github.com/go-text/typesetting/font/opentype/tables"
 )
 
-const Version = "2.2.8-preview.1"
+const Version = "2.2.8-preview.5"
+
+var DisplayVersion = Version // the single executable has a distinct edition label
 
 func readFontAxes(path string) ([][]AxisInfo, error) {
 	f, err := os.Open(path)
@@ -65,7 +67,10 @@ func (a *application) selectFace(face FontFace) {
 	if path == "" {
 		path = a.settings.Font.Path
 	}
+	previous := a.settings.Font
 	a.applyFamily(familyOf(path, a.faces, face, a.importedFonts...))
+	a.settings.SlotBind = remapSlotFaces(a.settings.SlotBind, a.settings.LangFonts, previous, a.settings.Font)
+	a.reconcileGroups(previous)
 	a.settings.Font.Axes = nil
 	if a.settings.Font.Path == path && a.settings.Font.FaceIndex == face.Index {
 		a.settings.Font.Axes = axisValues(face, nil)

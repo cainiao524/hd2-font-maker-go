@@ -2,6 +2,8 @@ package pipeline
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,6 +26,77 @@ func DefaultSlotTier(slot string, weight int) int {
 		return inventory.WeightRow(weight)
 	}
 	return 400
+}
+
+// SlotFontBinding uses the full imported list (base=0). Old face:N values
+// still index extras and always keep the design as drawn.
+func SlotFontBinding(value string) (index int, raw, ok bool) {
+	prefix, n, found := strings.Cut(value, ":")
+	if !found || (prefix != "adapt" && prefix != "raw") {
+		return 0, false, false
+	}
+	i, err := strconv.Atoi(n)
+	if err != nil || i < 0 {
+		return 0, false, false
+	}
+	return i, prefix == "raw", true
+}
+
+// Direct imports must remain available even if automatic matching is off or
+// the primary is variable. Disabled languages and kept slots need no source.
+func NeedsSlotMembers(bind map[string]string, keep map[string]bool, languages []string) bool {
+	groups, _ := inventory.ResourceGroups(languages)
+	for slot, value := range bind {
+		lang, _, _ := strings.Cut(slot, ".")
+		if _, _, ok := SlotFontBinding(value); ok && !keep[slot] && slices.Contains(groups, lang) {
+			return true
+		}
+	}
+	return false
+}
+
+// Remap full-list direct bindings after deduplicating source bytes. The
+// legacy face:N namespace is separate and retains its historical semantics.
+func RemapImportedSlots(bind map[string]string, indices []int) map[string]string {
+	result := maps.Clone(bind)
+	for slot, value := range bind {
+		i, raw, ok := SlotFontBinding(value)
+		if !ok || i >= len(indices) {
+			continue
+		}
+		prefix := "adapt:"
+		if raw {
+			prefix = "raw:"
+		}
+		result[slot] = prefix + strconv.Itoa(indices[i])
+	}
+	return result
+}
+
+// ResolveSlot is shared by export and preview. originalWeight=0 means the
+// game font hasn't been read; use the known role tier in that case.
+func ResolveSlot(bind map[string]string, keep map[string]bool, slot string, originalWeight int, own, assigned bool, count int) (target, index int, raw, kept bool) {
+	target, legacy, kept := SlotChoice(bind, keep, slot, originalWeight)
+	if kept {
+		return 0, -1, false, true
+	}
+	if i, r, ok := SlotFontBinding(bind[slot]); ok {
+		if i < count {
+			return target, i, r, false
+		}
+		return target, -1, false, false
+	}
+	if legacy >= 0 {
+		i := 0
+		if legacy < count-1 {
+			i = legacy + 1
+		}
+		return target, i, true, false
+	}
+	if !own && !assigned && bind[slot] == "" && originalWeight > 0 {
+		target = originalWeight
+	}
+	return target, -1, false, false
 }
 
 // SlotChoice resolves a saved binding. keep means the original font stays.
@@ -78,8 +151,9 @@ func (s *buildState) styledFor(archive string, face *inventory.Face) *inventory.
 func (s *buildState) inspectLanguageFonts() error {
 	s.langFace = map[string]*inventory.Face{}
 	s.langSources = map[string][]weightSource{}
+	groups, _ := inventory.ResourceGroups(s.options.Languages)
 	for lang, font := range s.options.LangFonts {
-		if strings.TrimSpace(font.Path) == "" {
+		if strings.TrimSpace(font.Path) == "" || !slices.Contains(groups, lang) && !(lang == "sc" && s.options.CompleteSC) {
 			continue
 		}
 		base, err := s.loadWeightSource(s.ctx, FontFace{font.Path, font.FaceIndex}, font.Axes)
@@ -127,8 +201,9 @@ func (s *buildState) applyLanguageSlots() error {
 			tier, member, kept := SlotChoice(s.options.SlotBind, s.options.SlotKeep, id, int(face.Weight))
 			lang := slotGroup(r.Archive, face)
 			source := "main"
-			if font := s.options.LangFonts[lang]; strings.TrimSpace(font.Path) != "" {
-				source = font.Path
+			_, _, importedDirect := SlotFontBinding(s.options.SlotBind[id])
+			if font := s.options.LangFonts[lang]; !importedDirect && strings.TrimSpace(font.Path) != "" {
+				source = "language:" + lang
 			}
 			label := slotLabel(s.options.MatchWeights, kept, source != "main", tier, member)
 			use := SlotUse{ID: id, Language: lang, Tier: tier, Source: source, Kept: kept, Label: label}
@@ -137,20 +212,19 @@ func (s *buildState) applyLanguageSlots() error {
 				continue
 			}
 			sources, anchor, pins, rawRows := s.sources, s.options.SingleFontWeight, s.options.WeightFaces, s.options.RawWeights
-			ownFont := s.langSources[lang] != nil
+			ownFont := !importedDirect && s.langSources[lang] != nil
 			if ownFont {
 				font := s.options.LangFonts[lang]
 				sources, anchor, pins, rawRows = s.langSources[lang], font.SingleFontWeight, font.WeightFaces, font.RawWeights
 			}
-			// Preserve the original game weight for legacy automatic selection.
-			target := tier
-			if !ownFont && s.options.SlotBind[id] == "" && !(len(s.sources) > 1 && s.options.AssignedSources) {
-				target = int(face.Weight)
+			target, direct, raw, _ := ResolveSlot(s.options.SlotBind, s.options.SlotKeep, id, int(face.Weight), ownFont, len(s.sources) > 1 && s.options.AssignedSources, len(sources))
+			if _, _, ok := SlotFontBinding(s.options.SlotBind[id]); ok {
+				use.Label = s.options.SlotBind[id]
 			}
-			plan := s.planWeight(sources, target, anchor, pins, rawRows, member)
+			plan := s.planWeight(sources, target, anchor, pins, rawRows, direct, raw)
 			use.FontName, use.Method = plan.source.face.Name, plan.method
 			s.report.SlotUses = append(s.report.SlotUses, use)
-			if !ownFont && member < 0 && target == int(face.Weight) {
+			if !ownFont && direct < 0 && target == int(face.Weight) {
 				continue
 			}
 			if err := s.overrideSlot(r.Archive, face, plan, sources, target); err != nil {
@@ -166,12 +240,6 @@ func (s *buildState) wouldConsider(archive, kind string, face *inventory.Face) b
 		return false
 	}
 	switch {
-	case archive == ruArchive:
-		_, ok := s.selected["ru"]
-		return ok
-	case archive == latinArchive:
-		_, ok := s.selected["latin"]
-		return ok
 	case face.Group == "emoji":
 		return s.options.ReplaceEmoji || s.options.IncludeSymbols
 	case face.Group == "special":
@@ -211,15 +279,22 @@ func (s *buildState) overrideSlot(archive string, original *inventory.Face, plan
 		family = append(family, other.face)
 	}
 	fallbacks := familyFallbacks(family, plan.source.face, target)
-	var parts [][]byte
-	for _, other := range fallbacks {
-		parts = append(parts, other.Data)
-	}
 	if s.slotFallbacks == nil {
 		s.slotFallbacks = map[string][]*inventory.Face{}
 	}
 	key := archive + "/" + original.Digest
 	s.slotFallbacks[key] = fallbacks
+	// The runtime font must still cover the game's original characters when
+	// a language or slot chooses an imported face with incomplete coverage.
+	game := atlasOriginals(s.inv, archive, slotGroup(archive, original), original.Group == "sc" || original.Group == "tc")
+	slices.SortStableFunc(game, func(a, b *inventory.Face) int {
+		return distance(int(a.Weight), int(original.Weight)) - distance(int(b.Weight), int(original.Weight))
+	})
+	fallbacks = append(slices.Clone(fallbacks), game...)
+	var parts [][]byte
+	for _, other := range fallbacks {
+		parts = append(parts, other.Data)
+	}
 	merged, err := s.ops.Merge(s.ctx, styled.Data, parts)
 	if err != nil {
 		return err

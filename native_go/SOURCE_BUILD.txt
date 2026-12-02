@@ -1,7 +1,11 @@
-HD2 Font Maker 2.2.8-preview.1 native source
+HD2 Font Maker 2.2.8-preview.5 native source
 =========================================
 
-Version 2.2.8-preview.1 supports explicit cross-family source and adaptation choices for each weight row.
+Version 2.2.8-preview.5 combines import, body/title assignments and slot overrides. Language groups inherit global defaults or own their source faces. The preview follows the edited group/slot, compares its game original, and pages through Russian and extended Western text. Dependencies and scope of the Western group are visible. See the validation and language/atlas reference for readback results.
+Version 2.2.8-preview.4 edits one language and one global weight at a time, with searchable large face lists.
+Version 2.2.8-preview.3 adds per-file removal from the imported font list.
+Version 2.2.8-preview.2 recovers saved fonts by verified content after a portable move.
+Version 2.2.8-preview.1 added explicit cross-family source and adaptation choices for each weight row.
 Version 2.2.7-test8 is a pre-release. A slot kept original keeps its
 baked sheet as well as its font file, and the Simplified regular slot
 defaults to the 500 row.

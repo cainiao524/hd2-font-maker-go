@@ -111,18 +111,24 @@ func (a *application) members() []FamilyFace {
 	return append([]FamilyFace{a.sourceFace}, a.settings.Font.Family...)
 }
 
-// Imported files are stored in Fonts/<sha256>/<original filename>. A renamed
-// copy in that same content-addressed store is still the same face. This also
-// recognizes duplicate entries in settings saved by older versions, without
-// reading large font files on the UI thread.
+// StoredFontLocation recognizes the portable Fonts/<sha256>/<filename> layout.
+// The digest is a lookup key; the backend verifies the bytes before recovery.
+func StoredFontLocation(path string) (userData, hash string) {
+	dir := filepath.Dir(filepath.Clean(path))
+	hash = filepath.Base(dir)
+	fonts := filepath.Dir(dir)
+	if len(hash) == 64 && strings.EqualFold(filepath.Base(fonts), "Fonts") {
+		if _, err := hex.DecodeString(hash); err == nil {
+			return filepath.Dir(fonts), strings.ToLower(hash)
+		}
+	}
+	return "", ""
+}
+
 func familyFaceID(face FamilyFace) string {
 	path := filepath.Clean(face.Path)
-	dir := filepath.Dir(path)
-	hash := filepath.Base(dir)
-	if len(hash) == 64 && strings.EqualFold(filepath.Base(filepath.Dir(dir)), "Fonts") {
-		if _, err := hex.DecodeString(hash); err == nil {
-			path = "sha256:" + strings.ToLower(hash)
-		}
+	if _, hash := StoredFontLocation(path); hash != "" {
+		path = "sha256:" + hash
 	}
 	return fmt.Sprintf("%s#%d", path, face.FaceIndex)
 }
@@ -150,6 +156,22 @@ func remapWeightFaces(previous FontSelection, members []FamilyFace) map[int]int 
 			}
 			pins[target] = mapped
 		}
+	}
+	return pins
+}
+
+// A single-font pin at zero means "as drawn", unlike a family pin, which
+// only chooses the face. Preserve the mode when a file list becomes one face.
+func singleFacePins(previous FontSelection, pins map[int]int) map[int]int {
+	if len(previous.Family) > 0 {
+		for tier, index := range pins {
+			if index >= 0 && !previous.RawWeights[tier] {
+				delete(pins, tier)
+			}
+		}
+	}
+	if len(pins) == 0 {
+		return nil
 	}
 	return pins
 }
@@ -219,21 +241,6 @@ func (a *application) memberAxes(member FamilyFace) []AxisInfo {
 		}
 	}
 	return nil
-}
-
-// familyLine summarizes where the faces came from for the font card.
-func (a *application) familyLine() string {
-	members := a.members()
-	if len(members) == 1 {
-		return filepath.Base(members[0].Path)
-	}
-	files := map[string]bool{}
-	var styles []string
-	for _, m := range members {
-		files[m.Path] = true
-		styles = append(styles, m.Name)
-	}
-	return a.t("font.family_files", "count", fmt.Sprint(len(files)), "styles", a.list(styles))
 }
 
 // autoModName names the package after the font family unless the user named it.

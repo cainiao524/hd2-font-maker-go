@@ -26,6 +26,7 @@ import (
 // Sources are ordered by priority; the first source containing a rune wins.
 // Include '?' in a source's Charset if the prepared font supports it.
 type Source struct {
+	Data     []byte // prepared bytes for the in-process generator
 	FontPath string
 	Charset  []rune
 	Name     string
@@ -120,7 +121,7 @@ func removeWorkDir(path string) {
 // It always generates 32px MTSDF, range 8, top origin, 2 px of glyph padding,
 // 1 px of outer padding, and power-of-two rectangles no wider than MaxAtlasWidth.
 // Kerning pairs are kept. Font preparation and caching belong to callers.
-func Generate(ctx context.Context, sources []Source, opts Options) (*Result, error) {
+func generateExternal(ctx context.Context, sources []Source, opts Options) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -231,6 +232,9 @@ func Generate(ctx context.Context, sources []Source, opts Options) (*Result, err
 		result.Report = report
 		return result, nil
 	}
+	return fitSheet(run, opts)
+}
+func fitSheet(run func(width, height int) (*Result, error), opts Options) (*Result, error) {
 	if opts.Width > 0 {
 		return growHeight(run, opts.Width, opts.Height)
 	}
@@ -432,7 +436,7 @@ func selectSources(sources []Source, keys []rune) ([]Source, []rune, error) {
 		if len(chars) == 0 {
 			continue
 		}
-		if source.FontPath == "" {
+		if source.FontPath == "" && len(source.Data) == 0 {
 			return nil, nil, fmt.Errorf("prepared source font path is empty")
 		}
 		slices.Sort(chars)

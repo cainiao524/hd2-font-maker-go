@@ -8,6 +8,9 @@ import (
 )
 
 func appendErrorDiagnostic(settingsPath, key, detail string) error {
+	if settingsPath == "" {
+		return nil
+	}
 	dir := filepath.Dir(settingsPath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err

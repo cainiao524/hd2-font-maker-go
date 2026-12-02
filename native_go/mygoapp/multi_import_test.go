@@ -18,6 +18,7 @@ import (
 type multiImportBackend struct {
 	refreshFamilyBackend
 	infos     map[string]FontInfo
+	faults    map[string]error
 	inspected []string
 	blocked   string
 	entered   chan struct{}
@@ -29,6 +30,9 @@ func (b *multiImportBackend) InspectFont(ctx context.Context, path string) (Font
 		close(b.entered)
 		<-ctx.Done()
 		return FontInfo{}, ctx.Err()
+	}
+	if err := b.faults[path]; err != nil {
+		return FontInfo{}, err
 	}
 	if info, ok := b.infos[path]; ok {
 		return info, nil

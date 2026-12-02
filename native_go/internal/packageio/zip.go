@@ -78,6 +78,7 @@ func (r contextReader) Read(p []byte) (int, error) {
 type compressedMember struct {
 	info MemberInfo
 	path string
+	data []byte
 	err  error
 }
 
@@ -96,18 +97,25 @@ func compressMember(ctx context.Context, file File, folder string, level int, bu
 		defer input.Close()
 		source = input
 	}
-	output, err := os.CreateTemp(folder, "member-*.deflate")
-	if err != nil {
-		result.err = err
-		return result
-	}
-	result.path = output.Name()
-	defer func() {
-		if err := output.Close(); result.err == nil {
+	var memory bytes.Buffer
+	var destination io.Writer = &memory
+	var temp *os.File
+	if folder != "" {
+		var err error
+		temp, err = os.CreateTemp(folder, "member-*.deflate")
+		if err != nil {
 			result.err = err
+			return result
 		}
-	}()
-	buffered := bufio.NewWriterSize(output, 64*1024)
+		result.path = temp.Name()
+		destination = temp
+		defer func() {
+			if err := temp.Close(); result.err == nil {
+				result.err = err
+			}
+		}()
+	}
+	buffered := bufio.NewWriterSize(destination, 64*1024)
 	compressor, err := flate.NewWriter(buffered, level)
 	if err != nil {
 		result.err = err
@@ -126,13 +134,18 @@ func compressMember(ctx context.Context, file File, folder string, level int, bu
 		result.err = err
 		return result
 	}
-	info, err := output.Stat()
-	if err != nil {
-		result.err = err
-		return result
-	}
 	result.info.Size = uint64(count)
-	result.info.CompressedSize = uint64(info.Size())
+	if temp == nil {
+		result.data = memory.Bytes()
+		result.info.CompressedSize = uint64(len(result.data))
+	} else {
+		info, err := temp.Stat()
+		if err != nil {
+			result.err = err
+			return result
+		}
+		result.info.CompressedSize = uint64(info.Size())
+	}
 	result.info.CRC32 = crc.Sum32()
 	result.info.SHA256 = fmt.Sprintf("%x", digest.Sum(nil))
 	return result
@@ -150,11 +163,15 @@ func memberHeader(info MemberInfo) *zip.FileHeader {
 }
 
 func appendMember(ctx context.Context, writer *zip.Writer, member compressedMember, buffer []byte) error {
-	raw, err := os.Open(member.path)
-	if err != nil {
-		return err
+	var raw io.Reader = bytes.NewReader(member.data)
+	if member.path != "" {
+		f, e := os.Open(member.path)
+		if e != nil {
+			return e
+		}
+		defer f.Close()
+		raw = f
 	}
-	defer raw.Close()
 	destination, err := writer.CreateRaw(memberHeader(member.info))
 	if err != nil {
 		return err
@@ -237,8 +254,10 @@ func assemble(ctx context.Context, files []File, destination io.Writer, folder s
 		if err := appendMember(ctx, writer, member, buffer); err != nil {
 			return nil, fmt.Errorf("write %q: %w", member.info.Name, err)
 		}
-		if err := os.Remove(member.path); err != nil {
-			return nil, err
+		if member.path != "" {
+			if err := os.Remove(member.path); err != nil {
+				return nil, err
+			}
 		}
 		infos = append(infos, member.info)
 		if options.Progress != nil {
@@ -278,6 +297,21 @@ func WriteZIP(ctx context.Context, files []File, target string, options Options)
 		return report, err
 	}
 	defer os.RemoveAll(folder)
+	return writeNewZIP(ctx, files, target, folder, options)
+}
+
+// WriteDirect compresses in memory, writes exclusively to the named ZIP, and
+// reads the actual file back. It never creates a directory or a staging file.
+func WriteDirect(ctx context.Context, files []File, target string, options Options) (Report, error) {
+	if e := validateInputs(files, options); e != nil {
+		return Report{}, e
+	}
+	if e := ctx.Err(); e != nil {
+		return Report{}, e
+	}
+	return writeNewZIP(ctx, files, target, "", options)
+}
+func writeNewZIP(ctx context.Context, files []File, target, folder string, options Options) (report Report, err error) {
 	output, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
 		return report, err

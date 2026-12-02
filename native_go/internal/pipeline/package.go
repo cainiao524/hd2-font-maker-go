@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -68,6 +69,9 @@ func (s *buildState) verifyPatch(name string, paths [3]string, resources []archi
 		}
 		sizes[i] = uint64(info.Size())
 	}
+	return s.verifyPatchReaders(name, [3]io.ReaderAt{files[0], files[1], files[2]}, sizes, resources)
+}
+func (s *buildState) verifyPatchReaders(name string, files [3]io.ReaderAt, sizes [3]uint64, resources []archiveio.Resource) error {
 	r, err := archiveio.NewReader(files[0], sizes[0])
 	if err != nil {
 		return err
@@ -135,8 +139,10 @@ func (s *buildState) verifyPatch(name string, paths [3]string, resources []archi
 func (s *buildState) packageOutput() error {
 	started := time.Now()
 	patchDir := filepath.Join(s.work, "patches")
-	if err := os.Mkdir(patchDir, 0700); err != nil {
-		return err
+	if !s.options.MemoryOnly {
+		if err := os.Mkdir(patchDir, 0700); err != nil {
+			return err
+		}
 	}
 	var archives []string
 	for name := range s.changes {
@@ -145,39 +151,67 @@ func (s *buildState) packageOutput() error {
 	sort.Strings(archives)
 	var files []packageio.File
 	s.progress("Writing and reading back font resources")
-	// Archives are written and verified independently; results are recorded in
-	// archive order afterwards.
-	partPaths := func(name string) [3]string {
-		return [3]string{filepath.Join(patchDir, name), filepath.Join(patchDir, name+".stream"), filepath.Join(patchDir, name+".gpu_resources")}
-	}
-	var patchJobs []func(context.Context) ([3]FileReport, error)
-	for _, name := range archives {
-		patchJobs = append(patchJobs, func(context.Context) (infos [3]FileReport, err error) {
-			paths := partPaths(name)
-			if _, err = archiveio.WritePatchParts(s.changes[name], paths); err != nil {
-				return infos, err
+	if s.options.MemoryOnly {
+		for _, name := range archives {
+			if e := s.ctx.Err(); e != nil {
+				return e
 			}
-			if err = s.verifyPatch(name, paths, s.changes[name]); err != nil {
-				return infos, err
+			parts, e := archiveio.MakePatchParts(s.changes[name])
+			if e != nil {
+				return e
 			}
-			for i, path := range paths {
-				if infos[i], err = hashFile(path); err != nil {
+			raw := [3][]byte{parts.Main, parts.Stream, parts.GPU}
+			var rd [3]io.ReaderAt
+			var sz [3]uint64
+			for i, d := range raw {
+				rd[i] = bytes.NewReader(d)
+				sz[i] = uint64(len(d))
+			}
+			if e = s.verifyPatchReaders(name, rd, sz, s.changes[name]); e != nil {
+				return e
+			}
+			for i, ext := range []string{"", ".stream", ".gpu_resources"} {
+				member := "Fonts/" + name + ".patch_0" + ext
+				s.report.Files[member] = FileReport{int64(len(raw[i])), inventory.Digest(raw[i])}
+				files = append(files, packageio.File{Name: member, Data: raw[i]})
+			}
+			delete(s.changes, name)
+		}
+	} else {
+		// Archives are written and verified independently; results are recorded in
+		// archive order afterwards.
+		partPaths := func(name string) [3]string {
+			return [3]string{filepath.Join(patchDir, name), filepath.Join(patchDir, name+".stream"), filepath.Join(patchDir, name+".gpu_resources")}
+		}
+		var patchJobs []func(context.Context) ([3]FileReport, error)
+		for _, name := range archives {
+			patchJobs = append(patchJobs, func(context.Context) (infos [3]FileReport, err error) {
+				paths := partPaths(name)
+				if _, err = archiveio.WritePatchParts(s.changes[name], paths); err != nil {
 					return infos, err
 				}
+				if err = s.verifyPatch(name, paths, s.changes[name]); err != nil {
+					return infos, err
+				}
+				for i, path := range paths {
+					if infos[i], err = hashFile(path); err != nil {
+						return infos, err
+					}
+				}
+				return infos, nil
+			})
+		}
+		written, err := runJobs(s.ctx, patchJobs, max(1, runtime.NumCPU()-2), nil)
+		if err != nil {
+			return err
+		}
+		for a, name := range archives {
+			paths := partPaths(name)
+			for i, suffix := range []string{"", ".stream", ".gpu_resources"} {
+				member := "Fonts/" + name + ".patch_0" + suffix
+				s.report.Files[member] = written[a][i]
+				files = append(files, packageio.File{Name: member, Path: paths[i]})
 			}
-			return infos, nil
-		})
-	}
-	written, err := runJobs(s.ctx, patchJobs, max(1, runtime.NumCPU()-2), nil)
-	if err != nil {
-		return err
-	}
-	for a, name := range archives {
-		paths := partPaths(name)
-		for i, suffix := range []string{"", ".stream", ".gpu_resources"} {
-			member := "Fonts/" + name + ".patch_0" + suffix
-			s.report.Files[member] = written[a][i]
-			files = append(files, packageio.File{Name: member, Path: paths[i]})
 		}
 	}
 	manifest := struct {
@@ -209,25 +243,34 @@ func (s *buildState) packageOutput() error {
 		return err
 	}
 	files = append(files, packageio.File{Name: "font-build-report.json", Data: data}, packageio.File{Name: "README.txt", Data: []byte(readme)}, packageio.File{Name: "使用说明.txt", Data: []byte("\xef\xbb\xbf" + readmeChinese)})
-	if err = os.MkdirAll(filepath.Dir(s.options.OutputZIP), 0755); err != nil {
-		return err
-	}
-	stage, err := os.MkdirTemp(filepath.Dir(s.options.OutputZIP), ".hd2-package-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(stage)
-	pending := filepath.Join(stage, "verified.zip")
-	s.progress("Packaging ZIP and verifying every saved member")
-	packaged, err := packageio.WriteZIP(s.ctx, files, pending, packageio.Options{Level: s.options.ZIPLevel, Workers: s.options.Workers, WorkDir: s.work, Progress: func(p packageio.Progress) { s.progress(fmt.Sprintf("Packaging %d/%d: %s", p.Done, p.Total, p.Name)) }})
-	if err != nil {
-		return err
-	}
-	if err = s.ctx.Err(); err != nil {
-		return err
-	}
-	if err = os.Rename(pending, s.options.OutputZIP); err != nil {
-		return err
+	var packaged packageio.Report
+	if s.options.MemoryOnly {
+		s.progress("Packaging ZIP and verifying every saved member")
+		packaged, err = packageio.WriteDirect(s.ctx, files, s.options.OutputZIP, packageio.Options{Level: s.options.ZIPLevel, Workers: s.options.Workers, Progress: func(p packageio.Progress) { s.progress(fmt.Sprintf("Packaging %d/%d: %s", p.Done, p.Total, p.Name)) }})
+		if err != nil {
+			return err
+		}
+	} else {
+		if err = os.MkdirAll(filepath.Dir(s.options.OutputZIP), 0755); err != nil {
+			return err
+		}
+		stage, err := os.MkdirTemp(filepath.Dir(s.options.OutputZIP), ".hd2-package-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(stage)
+		pending := filepath.Join(stage, "verified.zip")
+		s.progress("Packaging ZIP and verifying every saved member")
+		packaged, err = packageio.WriteZIP(s.ctx, files, pending, packageio.Options{Level: s.options.ZIPLevel, Workers: s.options.Workers, WorkDir: s.work, Progress: func(p packageio.Progress) { s.progress(fmt.Sprintf("Packaging %d/%d: %s", p.Done, p.Total, p.Name)) }})
+		if err != nil {
+			return err
+		}
+		if err = s.ctx.Err(); err != nil {
+			return err
+		}
+		if err = os.Rename(pending, s.options.OutputZIP); err != nil {
+			return err
+		}
 	}
 	s.report.Output = s.options.OutputZIP
 	s.report.ZIPSHA256 = packaged.SHA256

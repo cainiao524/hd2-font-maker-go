@@ -89,6 +89,51 @@ func TestImportPreservesCompleteOriginal(t *testing.T) {
 	}
 }
 
+func TestSavedCacheRecoversOnlyVerifiedCopies(t *testing.T) {
+	ctx := context.Background()
+	for _, mode := range []string{"renamed", "moved", "moved-renamed", "wrong-bucket-bytes", "intact-name-wrong-bytes"} {
+		t.Run(mode, func(t *testing.T) {
+			b := testBackend(t)
+			original := filepath.Join(b.userData, "Fonts", digest(goregular.TTF), "Original.ttf")
+			if strings.HasPrefix(mode, "moved") {
+				original = filepath.Join(t.TempDir(), "old", "Fonts", digest(goregular.TTF), "Original.ttf")
+			}
+			dir := filepath.Join(b.userData, "Fonts", digest(goregular.TTF))
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			name := "Renamed.ttf"
+			if mode == "moved" || mode == "intact-name-wrong-bytes" {
+				name = "Original.ttf"
+			}
+			if err := os.WriteFile(filepath.Join(dir, "00-wrong.ttf"), []byte("unrelated bytes"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			data := goregular.TTF
+			if strings.Contains(mode, "wrong") {
+				data = []byte("different")
+			}
+			candidate := filepath.Join(dir, name)
+			if err := os.WriteFile(candidate, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			info, err := b.InspectSavedFont(ctx, original)
+			if strings.Contains(mode, "wrong") {
+				if err == nil || errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("corruption mistaken for missing: %v", err)
+				}
+				return
+			}
+			if err != nil || info.Path != candidate || len(info.Faces) != 1 {
+				t.Fatalf("saved import: %s, %v", info.Path, err)
+			}
+			if _, err := b.InspectFont(ctx, original); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("explicit missing path was substituted: %v", err)
+			}
+		})
+	}
+}
+
 func TestPureGoInspectCollectionsAndCFF(t *testing.T) {
 	for _, name := range []string{"collection.ttc", "cid.otf", "variable-cff2.otf", "two-axis.ttf"} {
 		t.Run(name, func(t *testing.T) {
@@ -261,12 +306,8 @@ func TestRealPreviewPerJobAndCleanup(t *testing.T) {
 	if _, err := b.Preview(context.Background(), req); err != nil {
 		t.Fatalf("subsequent preview failed: %v", err)
 	}
-	entries, err := os.ReadDir(filepath.Join(b.userData, "Work"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 0 {
-		t.Fatal("preview font files leaked")
+	if _, err := os.Stat(filepath.Join(b.userData, "Work")); !os.IsNotExist(err) {
+		t.Fatal("preview created a working directory", err)
 	}
 }
 

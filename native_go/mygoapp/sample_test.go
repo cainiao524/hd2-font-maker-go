@@ -44,8 +44,20 @@ func TestPreviewSamplesCoverScripts(t *testing.T) {
 		}
 		lines = append(lines, "Player G4 - 0123456789")
 		want := strings.Join(lines, "\n")
-		if got != want {
-			t.Fatalf("%s sample\n got %q\nwant %q", loc.Code, got, want)
+		if !strings.HasPrefix(got, want+"\n") {
+			t.Fatalf("%s introductory sample changed", loc.Code)
+		}
+		for _, line := range append([]string{"За Супер-Землю!", "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ", "абвгдеёжзийклмнопрстуфхцчшщъыьэюя", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", "€₽"}, westernPreviewLines...) {
+			if !strings.Contains(got, line) {
+				t.Errorf("%s missing %s", loc.Code, line)
+			}
+		}
+		for _, span := range [][2]rune{{33, 126}, {0xa1, 0xff}, {0x100, 0x24f}, {0x1e00, 0x1eff}} {
+			for cp := span[0]; cp <= span[1]; cp++ {
+				if cp != 0xad && !strings.ContainsRune(got, cp) {
+					t.Errorf("%s missing %U", loc.Code, cp)
+				}
+			}
 		}
 		seen := map[string]bool{}
 		for _, line := range strings.Split(got, "\n") {
@@ -78,9 +90,9 @@ func TestPreviewSampleMigration(t *testing.T) {
 	if german.settings.PreviewText != Translate("de", "preview.sample") {
 		t.Fatalf("german default = %q", german.settings.PreviewText)
 	}
-	savePreview(t, path, "zh-CN", "我的呼号")
+	savePreview(t, path, "zh-CN", "我的呼号\nЖ é / Æ")
 	custom := openSettings(t, path, "")
-	if custom.settings.PreviewText != "我的呼号" || custom.sampleDraft != "我的呼号" {
+	if custom.settings.PreviewText != "我的呼号\nЖ é / Æ" || custom.sampleDraft != "我的呼号 / Ж é / Æ" {
 		t.Fatalf("custom sample changed: %q / %q", custom.settings.PreviewText, custom.sampleDraft)
 	}
 	savePreview(t, path, "ja", "")
@@ -149,19 +161,33 @@ func TestDefaultSampleFitsPreview(t *testing.T) {
 	const width, height = 1000, 480
 	backend := FontPreviewBackend{}
 	for _, loc := range Locales {
-		text := Translate(loc.Code, "preview.sample")
-		lines := strings.Split(text, "\n")
-		baseline := 24 + ascent + (len(lines)-1)*lineHeight
-		if baseline+descent > height-16 {
-			t.Fatalf("%s last line does not fit in %dpx: baseline %d descent %d", loc.Code, height, baseline, descent)
+		whole := Translate(loc.Code, "preview.sample")
+		pages := samplePages(whole)
+		if len(pages) < 2 || strings.ReplaceAll(strings.Join(pages, ""), "\n", "") != strings.ReplaceAll(whole, "\n", "") {
+			t.Fatal(loc.Code, "pagination lost text")
 		}
-		result, err := backend.Preview(context.Background(), PreviewRequest{Font: FontSelection{Path: path}, Text: text, Width: width, Height: height})
-		if err != nil {
-			t.Fatal(err)
-		}
-		lowest := lowestPreviewInk(result.Image)
-		if lowest < baseline-ascent || lowest > baseline+descent+1 {
-			t.Fatalf("%s last line ink at y=%d, baseline %d ascent %d descent %d", loc.Code, lowest, baseline, ascent, descent)
+		for _, text := range pages {
+			lines := strings.Split(text, "\n")
+			if len(lines) > 5 {
+				t.Fatal("unbounded preview page")
+			}
+			for _, line := range lines {
+				if len([]rune(line)) > 24 {
+					t.Fatal("unbounded line")
+				}
+			}
+			baseline := 24 + ascent + (len(lines)-1)*lineHeight
+			if baseline+descent > height-16 {
+				t.Fatalf("%s last line does not fit in %dpx: baseline %d descent %d", loc.Code, height, baseline, descent)
+			}
+			result, err := backend.Preview(context.Background(), PreviewRequest{Font: FontSelection{Path: path}, Text: text, Width: width, Height: height})
+			if err != nil {
+				t.Fatal(err)
+			}
+			lowest := lowestPreviewInk(result.Image)
+			if lowest < baseline-ascent || lowest > baseline+descent+1 {
+				t.Fatalf("%s last line ink at y=%d, baseline %d ascent %d descent %d", loc.Code, lowest, baseline, ascent, descent)
+			}
 		}
 	}
 }

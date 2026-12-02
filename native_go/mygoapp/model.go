@@ -59,15 +59,22 @@ type application struct {
 	lastAutoMod   string
 	// compare shows the game font beside the custom one, split at split (%);
 	// previewWeight is the weight row the preview draws.
-	compare           bool
-	split             float32
-	previewWeight     int
-	sampleDraft       string
-	gamePreview       *ui.Bitmap
-	gamePreviewBusy   bool
-	gamePreviewSerial uint64
-	gamePreviewCancel context.CancelFunc
-	manualWeights     bool
+	compare                                                 bool
+	split                                                   float32
+	previewWeight                                           int
+	previewSlot, previewGroup, previewHint, previewFaceName string
+	samplePage                                              int
+	sampleDraft                                             string
+	gamePreview                                             *ui.Bitmap
+	gamePreviewBusy                                         bool
+	gamePreviewSerial                                       uint64
+	gamePreviewCancel                                       context.CancelFunc
+	manualWeights                                           bool
+	// Browsing these editors does not change the export scope or any assignment.
+	weightEdit        int
+	groupScope        string // empty is the global default; browsing never changes export scope
+	openWeightDetails bool
+	modeLanguage      string
 	// Advanced panels start collapsed.
 	openSlots, openModes, openEmoji, openFaction, openEmpty bool
 	slotFlags                                               map[string]*bool
@@ -78,12 +85,14 @@ type application struct {
 	generating  bool
 	lastBytes   int64
 	lastElapsed time.Duration
-	heroWidth   float32
 }
 
 func newApplication(opts Options) (*application, error) {
 	path := opts.SettingsPath
-	if path == "" {
+	if opts.SessionOnly {
+		path = ""
+	}
+	if path == "" && !opts.SessionOnly {
 		exe, err := os.Executable()
 		if err != nil {
 			return nil, err
@@ -98,7 +107,7 @@ func newApplication(opts Options) (*application, error) {
 		s.Font = FontSelection{Path: opts.InitialFont}
 	}
 	s.PreviewText = normalizePreviewText(s.Locale, s.PreviewText)
-	if s.OutputZIP == "" {
+	if s.OutputZIP == "" && !opts.SessionOnly {
 		s.OutputZIP = filepath.Join(filepath.Dir(path), "HD2-Custom-Font.zip")
 	}
 	a := &application{settings: s, settingsPath: path, backend: opts.Backend,
@@ -183,48 +192,61 @@ func (a *application) setError(key string, err error) {
 	}
 }
 
-func (a *application) inspectFont(path string) {
-	paths := []string{path}
-	if path == a.settings.Font.Path {
-		for _, selected := range a.settings.Font.SelectedFiles {
-			if !slices.Contains(paths, selected) {
-				paths = append(paths, selected)
-			}
+func savedFontPaths(font FontSelection) []string {
+	if font.Path == "" {
+		return nil
+	}
+	paths := []string{font.Path}
+	for _, p := range font.SelectedFiles {
+		if p != "" && !slices.Contains(paths, p) {
+			paths = append(paths, p)
 		}
 	}
-	a.inspectFonts(paths)
+	return paths
 }
 
-// addFonts keeps the existing sources and their assignments when more files
-// are selected or dropped. inspectFonts remains the explicit replace operation.
-func (a *application) addFonts(paths []string) {
-	if len(paths) == 0 {
+func (a *application) inspectFont(path string) {
+	if path != "" && path == a.settings.Font.Path {
+		// Startup and Reload may relocate verified copies, but never drop files.
+		a.inspectSelection(savedFontPaths(a.settings.Font), nil, false)
 		return
 	}
-	var selected []string
-	if a.settings.Font.Path != "" {
-		selected = append(selected, a.settings.Font.Path)
-		for _, path := range a.settings.Font.SelectedFiles {
-			if !slices.Contains(selected, path) {
-				selected = append(selected, path)
-			}
-		}
-	}
-	for _, path := range paths {
-		if !slices.Contains(selected, path) {
-			selected = append(selected, path)
-		}
-	}
-	a.inspectFonts(selected)
+	a.inspectFonts([]string{path})
 }
 
-// inspectFonts replaces the selection atomically, inspecting only these files.
-// The chooser and drops call this directly so a single selection clears a batch.
+func (a *application) addFonts(paths []string) {
+	if len(paths) > 0 {
+		a.inspectSelection(savedFontPaths(a.settings.Font), paths, true)
+	}
+}
+
 func (a *application) inspectFonts(paths []string) {
+	a.inspectSelection(nil, paths, false)
+}
+
+// The native backend can find a saved source by verified content. Newly
+// picked files always go through the strict inspector, even on a repeated path.
+type savedFontInspector interface {
+	InspectSavedFont(context.Context, string) (FontInfo, error)
+}
+
+func missingFontInput(err error, path string) bool {
+	var pe *os.PathError
+	return err == os.ErrNotExist || errors.Is(err, os.ErrNotExist) && errors.As(err, &pe) && pe.Op == "open" && pe.Path == path
+}
+
+func (a *application) inspectSelection(saved, explicit []string, adding bool) {
+	paths := slices.Clone(saved)
+	for _, p := range explicit {
+		if !slices.Contains(paths, p) {
+			paths = append(paths, p)
+		}
+	}
 	if a.busy || len(paths) == 0 || paths[0] == "" {
 		return
 	}
-	paths = slices.Clone(paths)
+	explicit = slices.Clone(explicit)
+	previous := a.settings.Font
 	a.busy, a.cancelling = true, false
 	a.errorKey, a.errorDetail = "", ""
 	a.progress = Progress{Stage: "source", Fraction: -1}
@@ -235,12 +257,23 @@ func (a *application) inspectFonts(paths []string) {
 		defer cancel()
 		var infos []FontInfo
 		var err error
+		var firstRequest string
 		seen := map[string]bool{}
 		for _, path := range paths {
 			var info FontInfo
-			info, err = a.backend.InspectFont(ctx, path)
-			if err == nil {
+			fromSaved := !slices.Contains(explicit, path)
+			if b, ok := a.backend.(savedFontInspector); fromSaved && ok {
+				info, err = b.InspectSavedFont(ctx, path)
+			} else {
+				info, err = a.backend.InspectFont(ctx, path)
+			}
+			if ctx.Err() != nil {
 				err = ctx.Err()
+				break
+			}
+			if adding && fromSaved && missingFontInput(err, path) {
+				err = nil
+				continue
 			}
 			if err == nil && len(info.Faces) == 0 {
 				err = errors.New("font contains no faces")
@@ -251,15 +284,23 @@ func (a *application) inspectFonts(paths []string) {
 			if info.Path == "" {
 				info.Path = path
 			}
-			id := familyFaceID(FamilyFace{Path: info.Path})
+			id := fileIdentity(info.Path)
 			if !seen[id] {
 				seen[id] = true
 				infos = append(infos, info)
+				if len(infos) == 1 {
+					firstRequest = path
+				} else if adding && id == fileIdentity(previous.Path) {
+					// The user reimported the missing base after a surviving sibling.
+					copy(infos[1:], infos[:len(infos)-1])
+					infos[0], firstRequest = info, path
+				}
 			}
 		}
 		a.post(func() {
+			cancelled := a.cancelling || errors.Is(err, context.Canceled)
 			a.busy, a.cancelling, a.cancel = false, false, nil
-			if errors.Is(err, context.Canceled) {
+			if cancelled {
 				a.statusKey = "native.cancelled"
 				return
 			}
@@ -267,53 +308,62 @@ func (a *application) inspectFonts(paths []string) {
 				a.setError("error.font_read", err)
 				return
 			}
-			info, path := infos[0], paths[0]
-			previous := a.settings.Font
+			info := infos[0] // every explicit input succeeded, or every saved one on reload
 			selectedPath := info.Path
 			a.importedFonts = infos
 			a.faces, a.facesPath = info.Faces, selectedPath
-			reload := previous.Path == path || previous.Path == selectedPath
-			related, selectedIndex := reload, previous.FaceIndex
+			reload := previous.Path == firstRequest || fileIdentity(previous.Path) == fileIdentity(selectedPath)
+			keepRows := reload || adding && slices.ContainsFunc(previous.SelectedFiles, func(p string) bool { return seen[fileIdentity(p)] })
 			selected := info.Faces[0]
-			if related {
+			if reload {
 				for _, face := range info.Faces {
-					if face.Index == selectedIndex {
+					if face.Index == previous.FaceIndex {
 						selected = face
 					}
 				}
 			}
-			restoringCache := related && path == selectedPath
+			restoringCache := reload && (adding || fileIdentity(firstRequest) == fileIdentity(selectedPath))
 			// Rebuild only from this explicit selection. Legacy siblings are ignored.
 			members := familyOf(selectedPath, info.Faces, selected, infos[1:]...)
-			if reload && restoringCache && len(previous.Family) > 0 {
+			if restoringCache && len(previous.Family) > 0 {
 				// Restoring the saved base keeps its exact identity, including when
 				// matching was enabled after explicitly selecting a heavier face.
 				a.sourceFace = candidate(selectedPath, selected)
-				a.settings.Font = FontSelection{Path: selectedPath, FaceIndex: selected.Index, Family: members[1:], WeightFaces: remapWeightFaces(previous, members)}
+				a.settings.Font = FontSelection{Path: selectedPath, FaceIndex: selected.Index, Family: members[1:]}
 			} else {
 				a.applyFamily(members)
-				if related {
-					pins := remapWeightFaces(previous, a.members())
-					if len(previous.Family) > 0 || len(a.settings.Font.WeightFaces) == 0 {
-						a.settings.Font.WeightFaces = pins
-					} else {
-						maps.Copy(a.settings.Font.WeightFaces, pins)
+			}
+			if keepRows {
+				pins := remapWeightFaces(previous, a.members())
+				if !reload {
+					for tier, pin := range pins {
+						if pin == -1 { // implicit emphasis referred to the missing base
+							delete(pins, tier)
+						}
 					}
 				}
-			}
-			if related {
-				a.settings.Font.SingleFontWeight = previous.SingleFontWeight
+				if len(a.settings.Font.Family) == 0 {
+					pins = singleFacePins(previous, pins)
+				}
+				if len(previous.Family) > 0 || len(a.settings.Font.WeightFaces) == 0 {
+					a.settings.Font.WeightFaces = pins
+				} else {
+					maps.Copy(a.settings.Font.WeightFaces, pins)
+				}
 				a.settings.Font.RawWeights = nil
 				for tier, raw := range previous.RawWeights {
 					_, wasPinned := previous.WeightFaces[tier]
-					_, isPinned := a.settings.Font.WeightFaces[tier]
-					if raw && len(a.settings.Font.Family) > 0 && (!wasPinned || isPinned) {
+					_, stillPinned := pins[tier]
+					if raw && (reload && !wasPinned || stillPinned) {
 						if a.settings.Font.RawWeights == nil {
 							a.settings.Font.RawWeights = map[int]bool{}
 						}
 						a.settings.Font.RawWeights[tier] = true
 					}
 				}
+			}
+			if reload {
+				a.settings.Font.SingleFontWeight = previous.SingleFontWeight
 			}
 			a.settings.Font.SelectedFiles = nil
 			if len(infos) > 1 {
@@ -330,12 +380,14 @@ func (a *application) inspectFonts(paths []string) {
 				if a.isSource(face) {
 					a.faceName = faceLabel(face)
 					var saved map[string]float32
-					if reload && previous.FaceIndex == face.Index {
+					if fileIdentity(a.settings.Font.Path) == fileIdentity(previous.Path) && previous.FaceIndex == face.Index {
 						saved = previous.Axes
 					}
 					a.settings.Font.Axes = axisValues(face, saved)
 				}
 			}
+			a.settings.SlotBind = remapSlotFaces(a.settings.SlotBind, a.settings.LangFonts, previous, a.settings.Font)
+			a.reconcileGroups(previous)
 			a.updateModName()
 			selectedPath = a.settings.Font.Path
 			a.fontDraft = selectedPath
@@ -356,18 +408,14 @@ func (a *application) requestPreview() {
 	}
 	a.previewSerial++
 	serial := a.previewSerial
-	a.preview = nil
+	a.preview, a.previewFaceName = nil, ""
 	a.previewBusy, a.previewMissing = false, 0
-	if a.settings.Font.Path == "" || len(a.faces) == 0 {
+	req, ok := a.previewForSelection()
+	if !ok {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.previewCancel, a.previewBusy = cancel, true
-	req := PreviewRequest{Font: a.settings.Font, Text: a.settings.PreviewText,
-		MatchWeights: a.settings.MatchWeights, ProcessOutlines: a.settings.ProcessOutlines, Width: 1000, Height: 480}
-	if req.MatchWeights || req.Font.AssignedSources() {
-		req.Weight = a.previewWeight
-	}
 	req.Font.Axes = maps.Clone(req.Font.Axes)
 	req.Font.Family = slices.Clone(req.Font.Family)
 	req.Font.SelectedFiles = slices.Clone(req.Font.SelectedFiles)
@@ -392,6 +440,12 @@ func (a *application) requestPreview() {
 				return
 			}
 			a.preview, a.previewMissing = ui.NewBitmap(result.Image), result.MissingCharacters
+			a.previewFaceName = result.FaceName
+			if req.GameFontID != "" {
+				if f, ok := a.originalSlot(a.previewSlot); ok {
+					a.previewFaceName = f.Name
+				}
+			}
 		})
 	}()
 }
@@ -404,7 +458,16 @@ func (a *application) requestGamePreview() {
 	a.gamePreviewSerial++
 	serial := a.gamePreviewSerial
 	a.gamePreview, a.gamePreviewBusy = nil, false
-	if a.compare && a.gameFontID == "" && len(a.gameFonts) > 0 {
+	if a.previewSlot != "" {
+		if f, ok := a.originalSlot(a.previewSlot); ok {
+			a.gameFontID = f.ID
+		} else {
+			a.gameFontID = ""
+		}
+	} else if a.previewGroup != "" {
+		f, _ := a.comparableSlot(a.previewGroup, a.previewWeight)
+		a.gameFontID = f.ID
+	} else if a.compare && a.gameFontID == "" && len(a.gameFonts) > 0 {
 		a.gameFontID = a.gameFonts[0].ID
 	}
 	if a.gameFontID == "" || (!a.compare && len(a.faces) > 0) {
@@ -412,7 +475,7 @@ func (a *application) requestGamePreview() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.gamePreviewCancel, a.gamePreviewBusy = cancel, true
-	req := PreviewRequest{Text: a.settings.PreviewText, GameFolder: a.settings.GameFolder, GameFontID: a.gameFontID, Width: 1000, Height: 480}
+	req := PreviewRequest{Text: a.previewTextPage(), GameFolder: a.settings.GameFolder, GameFontID: a.gameFontID, Width: 1000, Height: 480}
 	go func() {
 		defer cancel()
 		result, err := a.backend.Preview(ctx, req)
@@ -528,23 +591,6 @@ func (a *application) chooseGame() {
 	}
 }
 
-func (a *application) chooseLanguageFont(lang string) {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.window, Title: a.t("lang.font"),
-		Filters: []mygo.FileFilter{{Name: a.t("file.fonts"), Extensions: []string{"ttf", "otf", "ttc", "otc"}}}})
-	if err != nil {
-		a.setError("error.font_read", err)
-		return
-	}
-	if len(paths) == 0 {
-		return
-	}
-	if a.settings.LangFonts == nil {
-		a.settings.LangFonts = map[string]FontSelection{}
-	}
-	a.settings.LangFonts[lang] = FontSelection{Path: paths[0]}
-	a.changed(false)
-}
-
 func (a *application) chooseFont() {
 	a.chooseFontFiles(false)
 }
@@ -607,7 +653,7 @@ func Run(opts Options) error {
 		if h == 0 {
 			h = 860
 		}
-		a.window = mygo.NewWindow(mygo.WindowOptions{Title: a.t("app.title") + " " + Version, Width: w, Height: h,
+		a.window = mygo.NewWindow(mygo.WindowOptions{Title: a.t("app.title") + " " + DisplayVersion, Width: w, Height: h,
 			MinWidth: 540, MinHeight: 520, Content: ui.View(a.view)})
 		a.wake = a.window.Invalidate
 		// The window keeps the default icon if the PNG cannot be used.

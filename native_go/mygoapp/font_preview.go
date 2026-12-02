@@ -86,16 +86,32 @@ func (FontPreviewBackend) Preview(ctx context.Context, req PreviewRequest) (Prev
 	if err != nil {
 		return PreviewResult{}, err
 	}
+	return renderCollection(ctx, collection, req)
+}
+
+// RenderPreparedPreview draws a processed single-face font directly from memory.
+func RenderPreparedPreview(ctx context.Context, data []byte, req PreviewRequest) (PreviewResult, error) {
+	if err := ctx.Err(); err != nil {
+		return PreviewResult{}, err
+	}
+	collection, err := sfnt.ParseCollection(data)
+	if err != nil {
+		return PreviewResult{}, err
+	}
+	req.Font.FaceIndex = 0
+	return renderCollection(ctx, collection, req)
+}
+func renderCollection(ctx context.Context, collection *sfnt.Collection, req PreviewRequest) (PreviewResult, error) {
 	f, err := collection.Font(req.Font.FaceIndex)
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: 30, DPI: 96, Hinting: font.HintingFull})
+	w, h := max(320, req.Width), max(160, req.Height)
+	face, err := fitSampleFace(f, req.Text, w, h)
 	if err != nil {
 		return PreviewResult{}, err
 	}
 	defer face.Close()
-	w, h := max(320, req.Width), max(160, req.Height)
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(img, img.Bounds(), image.NewUniform(previewPaper), image.Point{}, draw.Src)
 	d := font.Drawer{Dst: img, Src: image.NewUniform(previewInk), Face: face}
@@ -134,6 +150,42 @@ func (FontPreviewBackend) Preview(ctx context.Context, req PreviewRequest) (Prev
 		x += advance.Ceil()
 	}
 	return PreviewResult{Image: img, MissingCharacters: missing}, nil
+}
+
+// The game's faces may declare much larger line metrics than a desktop font.
+// Fit the current page by its real advances and line metrics before drawing,
+// so the bottom line and its missing-character count are never silently lost.
+func fitSampleFace(f *sfnt.Font, text string, w, h int) (font.Face, error) {
+	lines := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
+	for size := 30.0; ; size-- {
+		face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: size, DPI: 96, Hinting: font.HintingFull})
+		if err != nil {
+			return nil, err
+		}
+		m := face.Metrics()
+		height := 24 + m.Ascent.Ceil() + m.Descent.Ceil() + (len(lines)-1)*(m.Height.Ceil()+14)
+		fit := height <= h-16
+		for _, line := range lines {
+			if !fit {
+				break
+			}
+			width := 0
+			for _, ch := range line {
+				adv, ok := face.GlyphAdvance(ch)
+				if !ok {
+					adv = fixed.I(24)
+				}
+				width += adv.Ceil()
+			}
+			if width > w-48 {
+				fit = false
+			}
+		}
+		if fit || size <= 6 {
+			return face, nil
+		}
+		face.Close()
+	}
 }
 
 func (FontPreviewBackend) Generate(context.Context, BuildRequest, func(Progress)) (BuildResult, error) {

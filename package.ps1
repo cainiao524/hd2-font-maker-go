@@ -40,6 +40,7 @@ foreach ($relative in @('HD2FontMaker.exe','hd2harfbuzz.dll','hd2skia.dll','skia
 foreach ($relative in @('LICENSE','RELEASE_NOTES.md',$validationFile)) {
     Copy-PackageFile (Join-Path $projectRoot $relative) (Join-Path $windowsStage $relative)
 }
+Copy-PackageFile (Join-Path $projectRoot 'docs/LANGUAGE-ATLASES.zh-CN.txt') (Join-Path $windowsStage 'LANGUAGE-ATLASES.zh-CN.txt')
 Copy-Item -LiteralPath (Join-Path $projectRoot 'native_go/LICENSES') -Destination (Join-Path $windowsStage 'licenses') -Recurse
 $instructions = @"
 HD2 Font Maker $version - Windows x64
@@ -50,9 +51,19 @@ No Python, Go or WebView installation is required to run this application.
 
 Select the game folder, import your font, choose resource groups and output a ZIP.
 Select several font files with Ctrl/Shift, drop them together, or add them one at a time.
-Assign imported files or TTC/OTC faces to regular (400), medium (500) and bold (700).
-Each row can adapt its source weight or use it as drawn. Language slots inherit those assignments.
+Under Font application, select Apply to > Global defaults. Choose one source for Body
+(400 / 500) and a different source for Title (700). Choose automatic adaptation for a
+title that needs emboldening, or As drawn to keep the selected face's weight unchanged.
+Select a language group in Apply to for an independent body/title pair. Use its slot
+details to keep an original or assign a specific imported face. Type to filter large TTCs.
+The preview follows the edited source/slot; use the arrows to page through the sample.
+Traditional Chinese, Japanese and Korean also export the shared Western group by default.
+Its three atlas slots can each be kept original. See LANGUAGE-ATLASES.zh-CN.txt for scope.
 Selections survive restart. Use Replace selection to start a new batch.
+In Imported fonts, click Remove next to a file to remove it and its collection faces.
+Removing the last file clears the selection. Font files and existing ZIPs stay on disk.
+Move UserData with this portable installation. Saved fonts can be recovered by content
+from the new cache. If the cache was lost, Add fonts can reimport the original files.
 Neighboring files are never scanned; legacy directory-discovered sources are removed.
 Weight matching and outline processing are separate options.
 Install the generated font ZIP with your mod manager. The tool does not install it.

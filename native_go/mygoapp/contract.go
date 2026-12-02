@@ -58,6 +58,9 @@ type FontInfo struct {
 type FontSelection struct {
 	Path      string `json:"path"`
 	FaceIndex int    `json:"face_index"`
+	// ImportedGroup marks language groups assembled from the imported faces.
+	// Legacy language fonts can also refer to a file outside that selection.
+	ImportedGroup bool `json:"imported_group,omitempty"`
 	// SelectedFiles records an explicit multi-file import. Older Family entries
 	// without this list must not restore directory-discovered files.
 	SelectedFiles []string `json:"selected_files,omitempty"`
@@ -100,7 +103,8 @@ type BuildRequest struct {
 	// SlotKeep marks language.role slots that stay on the original font.
 	SlotKeep map[string]bool `json:"slot_keep,omitempty"`
 	// LangFonts is an optional font for one language. An empty path inherits
-	// the main font. SlotBind rebinds a slot to 400, 500, 700, face:N, or keep.
+	// the main font. SlotBind may inherit, keep the original, choose a tier,
+	// or directly use an imported face (adapt:N / raw:N; legacy face:N).
 	LangFonts         map[string]FontSelection `json:"lang_fonts,omitempty"`
 	SlotBind          map[string]string        `json:"slot_bind,omitempty"`
 	ReplaceEmoji      bool                     `json:"replace_emoji,omitempty"`
@@ -118,16 +122,22 @@ type PreviewRequest struct {
 	// Weight is the game weight row to preview (400, 500 or 700); zero keeps
 	// the bold preview MatchWeights has always shown.
 	Weight int
-	Width  int
-	Height int
+	// SourceIndex is one based, or zero to use a weight row. It is independent
+	// of that row's pin and RawWeights mode. AllFamily includes language fallbacks.
+	SourceIndex          int
+	SourceRaw, AllFamily bool
+	Width                int
+	Height               int
 	// GameFontID selects an original game face for preview only.
 	GameFolder string
 	GameFontID string
 }
 
 type GameFont struct {
-	ID   string
-	Name string
+	ID     string
+	Name   string
+	Slots  []string
+	Weight int
 }
 
 type GameFontBackend interface {
@@ -137,6 +147,7 @@ type GameFontBackend interface {
 type PreviewResult struct {
 	Image             image.Image
 	MissingCharacters int
+	FaceName          string
 }
 
 type Progress struct {
@@ -162,10 +173,12 @@ type BuildResult struct {
 type Options struct {
 	Backend      Backend
 	SettingsPath string
-	Locale       string
-	InitialFont  string
-	Width        int
-	Height       int
+	// SessionOnly disables persistence and implicit output selection.
+	SessionOnly bool
+	Locale      string
+	InitialFont string
+	Width       int
+	Height      int
 	// Demo visibly marks an explicit demonstration session. It never enables
 	// a backend by itself.
 	Demo bool

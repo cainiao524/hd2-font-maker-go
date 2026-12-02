@@ -9,7 +9,7 @@ import (
 )
 
 func TestV13PortSurface(t *testing.T) {
-	if Version != "2.2.8-preview.1" {
+	if Version != "2.2.8-preview.5" {
 		t.Fatalf("version = %q", Version)
 	}
 	if !slices.Equal(gameLanguages, []string{"sc", "tc", "latin", "ru", "jp", "ko"}) {
@@ -20,8 +20,8 @@ func TestV13PortSurface(t *testing.T) {
 	}
 	for _, locale := range Locales {
 		messages := catalogs[locale.Code]
-		if messages["scope.mainGroups"] == "" {
-			t.Errorf("%s lacks the main-group explanation", locale.Code)
+		if messages["scope.selected"] == "" {
+			t.Errorf("%s lacks the selected-group count", locale.Code)
 		}
 		if messages["weight.synthetic_thin"] == "" {
 			t.Errorf("%s lacks synthetic thinning", locale.Code)
@@ -54,7 +54,7 @@ func TestV13PortSurface(t *testing.T) {
 	if !slices.Equal(a.settings.Languages, []string{"latin"}) || !a.settings.IncludeSymbols {
 		t.Fatalf("symbol option changed game groups: %v, symbols=%v", a.settings.Languages, a.settings.IncludeSymbols)
 	}
-	if !tt.HasText(a.t("scope.mainGroups")) {
-		t.Fatal("main-group explanation is not visible")
+	if !tt.HasText(a.t("scope.selected", "count", "1", "total", "6")) {
+		t.Fatal("selected-group count does not match active export groups")
 	}
 }

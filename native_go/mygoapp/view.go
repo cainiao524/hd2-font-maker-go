@@ -76,6 +76,13 @@ func glyphFor(locale string) string {
 
 func (a *application) view(c *ui.Context) {
 	a.drain()
+	applied := a.appliedGroups()
+	if lang, _, _ := strings.Cut(a.previewSlot, "."); a.previewSlot != "" && !slices.Contains(applied, lang) {
+		a.selectGlobalPreview(a.previewWeight)
+	}
+	if a.previewGroup != "" && !slices.Contains(applied, a.previewGroup) {
+		a.selectGlobalPreview(a.previewWeight)
+	}
 	if a.gameFontFolder != "" && a.gameFontFolder != a.settings.GameFolder {
 		a.gameFonts, a.gameFontFolder = nil, ""
 		if a.gameFontID != "" {
@@ -117,7 +124,7 @@ func (a *application) view(c *ui.Context) {
 			if a.fontReady() {
 				a.toolbar(c)
 			}
-			a.hero(c, width-2*pad, narrow)
+			a.hero(c, narrow)
 			if a.fontReady() && !a.generating && !a.done {
 				a.notes(c)
 			}
@@ -149,7 +156,10 @@ func (a *application) header(c *ui.Context, narrow bool, pad float32) {
 		})
 		ui.Text(c, a.t("app.title")).FontWeight(900).FontSize(16).SingleLine().Shrink(1).MinWidth(0)
 		if !narrow {
-			ui.Text(c, Version).FontSize(12).TextColor(cMuted).SingleLine()
+			label := ui.Text(c, DisplayVersion).FontSize(12).TextColor(cMuted).SingleLine()
+			if a.settingsPath == "" {
+				label.Tooltip(a.t("session.only"))
+			}
 		}
 		ui.Spacer(c)
 		var names []string
@@ -164,13 +174,14 @@ func (a *application) header(c *ui.Context, narrow bool, pad float32) {
 					if a.settings.PreviewText == oldSample {
 						a.settings.PreviewText = a.t("preview.sample")
 						a.sampleDraft = flatSample(a.settings.PreviewText)
+						a.samplePage = 0
 						a.requestPreview()
 					}
 					if a.settings.ModName == oldAuto && a.sourceFace.Path != "" {
 						a.settings.ModName, a.lastAutoMod = a.autoModName(), a.autoModName()
 					}
 					if a.window != nil {
-						a.window.SetTitle(a.t("app.title") + " " + Version)
+						a.window.SetTitle(a.t("app.title") + " " + DisplayVersion)
 					}
 					a.changed(false)
 				}
@@ -213,7 +224,7 @@ func (a *application) toolbar(c *ui.Context) {
 					ui.Icon(c, icons["gamepad-2"]).Size(16, 16)
 					ui.Text(c, a.t("preview.load_game")).FontSize(12).SingleLine()
 				}).OnClick(a.loadGameFonts)
-			} else {
+			} else if a.previewSlot == "" && a.previewGroup == "" {
 				// The custom font alone, or one original game font to compare with.
 				selected := a.t("preview.custom")
 				names := []string{selected}
@@ -244,23 +255,33 @@ func (a *application) toolbar(c *ui.Context) {
 			}
 			a.requestPreview()
 		}
-		if a.settings.MatchWeights || a.settings.Font.AssignedSources() {
+		if a.previewSlot == "" && (a.settings.MatchWeights || a.groupFont(a.groupScope).AssignedSources()) {
 			index := slices.Index(weightTargets, a.previewWeight)
 			if ui.Segmented(c.Key("preview-weight"), &index, a.t("weight.regular"), a.t("weight.medium"), a.t("weight.bold")).Height(34).Changed() && index >= 0 {
-				a.previewWeight = weightTargets[index]
-				a.requestPreview()
+				a.selectGroupPreview(a.groupScope, weightTargets[index])
 			}
+		} else if a.previewSlot != "" {
+			link(c, "global-preview", a.t("preview.custom")).OnClick(func() { a.selectGroupPreview(a.groupScope, a.previewWeight) })
 		}
 		if ui.TextInput(c.Key("sample"), &a.sampleDraft).Label(a.t("preview.title")).Height(34).Grow(1).MinWidth(200).Disabled(a.busy).Changed() {
 			a.settings.PreviewText = sampleText(a.sampleDraft)
+			a.samplePage = 0
 			a.changed(false)
 			a.previewDirtyAt = time.Now()
 		}
 		iconButton(c, "refresh-preview", a.t("preview.update"), "refresh-cw", false).Size(34, 34).Disabled(a.busy).OnClick(a.requestPreview)
+		pages := samplePages(a.settings.PreviewText)
+		if len(pages) > 1 {
+			ui.Row(c.Key("sample-pages")).AlignItems(ui.Center).Gap(4).Children(func() {
+				ui.Button(c.Key("prev"), "‹").Size(28, 30).Label(a.t("preview.prev")).Tooltip(a.t("preview.prev")).Disabled(a.samplePage == 0).OnClick(func() { a.samplePage--; a.requestPreview() })
+				muted(c, fmt.Sprintf("%d/%d", a.samplePage+1, len(pages)), 12)
+				ui.Button(c.Key("next"), "›").Size(28, 30).Label(a.t("preview.next")).Tooltip(a.t("preview.next")).Disabled(a.samplePage >= len(pages)-1).OnClick(func() { a.samplePage++; a.requestPreview() })
+			})
+		}
 	})
 }
 
-func (a *application) hero(c *ui.Context, guessWidth float32, narrow bool) {
+func (a *application) hero(c *ui.Context, narrow bool) {
 	h := float32(280)
 	if narrow {
 		h = 230
@@ -269,26 +290,18 @@ func (a *application) hero(c *ui.Context, guessWidth float32, narrow bool) {
 	if a.dragOver {
 		border = cYellow
 	}
-	box := ui.Box(c.Key("hero")).FillWidth().Height(h).Background(ui.RGB(13, 14, 16)).Border(1, border).Clip().Children(func() {
+	ui.Box(c.Key("hero")).FillWidth().Height(h).Background(ui.RGB(13, 14, 16)).Border(1, border).Clip().Children(func() {
 		switch {
 		case a.generating:
 			a.heroProgress(c, narrow)
 		case a.done && a.settings.LastOutput != "":
 			a.heroDone(c, narrow)
-		case a.dragOver || (!a.fontReady() && a.gamePreview == nil):
+		case a.dragOver || (!a.fontReady() && a.gamePreview == nil && a.previewSlot == ""):
 			a.heroEmpty(c, narrow)
 		default:
-			w := a.heroWidth
-			if w <= 0 {
-				w = guessWidth
-			}
-			a.heroPreview(c, w-2, h-2)
+			a.heroPreview(c)
 		}
 	})
-	if w := box.LayoutBounds().W; w > 0 && w != a.heroWidth {
-		a.heroWidth = w
-		c.After(16 * time.Millisecond)
-	}
 }
 
 func (a *application) previewImage(c *ui.Context, bitmap *ui.Bitmap, busy bool) {
@@ -303,7 +316,16 @@ func (a *application) previewImage(c *ui.Context, bitmap *ui.Bitmap, busy bool) 
 	}
 }
 
-func (a *application) heroPreview(c *ui.Context, w, h float32) {
+func (a *application) heroPreview(c *ui.Context) {
+	if a.previewHint != "" {
+		ui.Column(c).Fill().Center().Gap(8).Children(func() {
+			muted(c, a.t(a.previewHint), 14)
+			if _, ok := a.backend.(GameFontBackend); ok {
+				ui.Button(c.Key("load-slot-game"), a.t("preview.load_game")).Disabled(a.busy || a.settings.GameFolder == "").OnClick(a.loadGameFonts)
+			}
+		})
+		return
+	}
 	gameName := ""
 	for _, face := range a.gameFonts {
 		if face.ID == a.gameFontID {
@@ -311,15 +333,15 @@ func (a *application) heroPreview(c *ui.Context, w, h float32) {
 		}
 	}
 	if !a.compare || !a.fontReady() {
-		if a.fontReady() {
+		if a.fontReady() || a.previewSlot != "" {
 			a.previewImage(c, a.preview, a.previewBusy)
 		} else {
 			a.previewImage(c, a.gamePreview, a.gamePreviewBusy)
 		}
 		return
 	}
-	// Both images span the whole hero, anchored to its outer edges, so the
-	// divider reveals one drawing of the sample in each font.
+	// Fit the entire same page on each side; cropping one large image makes
+	// short or left-aligned samples disappear from the custom side.
 	ui.SplitPercent(c.Key("compare-split"), &a.split, func() {
 		ui.Box(c.Key("compare-game")).Fill().Clip().Children(func() {
 			if strings.TrimSpace(a.settings.GameFolder) == "" {
@@ -329,17 +351,21 @@ func (a *application) heroPreview(c *ui.Context, w, h float32) {
 				})
 				return
 			}
-			ui.Box(c).Absolute().Left(0).Top(0).Size(w, h).Children(func() { a.previewImage(c, a.gamePreview, a.gamePreviewBusy || a.busy) })
+			if a.gameFontID == "" && len(a.gameFonts) > 0 {
+				ui.Box(c).Fill().Center().Children(func() { muted(c, a.t("preview.no_original"), 12) })
+				return
+			}
+			a.previewImage(c, a.gamePreview, a.gamePreviewBusy || a.busy)
 		})
 	}, func() {
 		ui.Box(c.Key("compare-custom")).Fill().Clip().Children(func() {
-			ui.Box(c).Absolute().Right(0).Top(0).Size(w, h).Children(func() { a.previewImage(c, a.preview, a.previewBusy) })
+			a.previewImage(c, a.preview, a.previewBusy)
 		})
 	}).Fill()
 	if gameName != "" {
 		ui.Text(c, gameName).Absolute().Top(12).Left(16).FontSize(11).TextColor(cMuted).SingleLine()
 	}
-	ui.Text(c, a.sourceFace.Style.Family).Absolute().Top(12).Right(16).FontSize(11).TextColor(cYellow).SingleLine()
+	ui.Text(c, a.previewFaceName).Absolute().Top(12).Right(16).FontSize(11).TextColor(cYellow).SingleLine()
 }
 
 func (a *application) heroEmpty(c *ui.Context, narrow bool) {
@@ -443,6 +469,19 @@ func (a *application) heroDone(c *ui.Context, narrow bool) {
 
 func (a *application) notes(c *ui.Context) {
 	ui.Row(c.Key("notes")).Wrap().Gap(24).Children(func() {
+		if a.previewSlot != "" || a.previewFaceName != "" {
+			label := a.previewSlotTitle()
+			if label == "" {
+				label = a.tierName(a.previewWeight)
+				if a.previewGroup != "" {
+					label = a.t("group."+a.previewGroup) + " · " + label
+				}
+			}
+			if a.previewFaceName != "" {
+				label += " · " + a.previewFaceName
+			}
+			ui.Text(c, label).FontSize(12).TextColor(cYellow).SingleLine()
+		}
 		if a.previewMissing > 0 {
 			ui.Row(c).Gap(8).Grow(1).MinWidth(0).Children(func() {
 				ui.Box(c).Size(7, 7).Shrink(0).Background(cWarnLine).Margin(6, 0, 0, 0)
@@ -529,18 +568,7 @@ func (a *application) steps(c *ui.Context, cols int) {
 			a.fontStep(c)
 		})
 		a.panel(c, "panel-groups", false, func() { a.groupStep(c) })
-		last := a.panel(c, "panel-output", false, func() {
-			if cols == 2 {
-				ui.Grid(c).Columns(2).Gap(28).Children(func() {
-					ui.Column(c).Gap(10).MinWidth(0).Children(func() { a.styleStep(c) })
-					ui.Column(c).Gap(10).MinWidth(0).Children(func() { a.outputStep(c) })
-				})
-				return
-			}
-			ui.Column(c).Gap(10).Children(func() { a.styleStep(c) })
-			rule(c)
-			ui.Column(c).Gap(10).Children(func() { a.outputStep(c) })
-		})
+		last := a.panel(c, "panel-output", false, func() { a.outputStep(c) })
 		if cols == 2 {
 			last.ColumnSpan(-1)
 		}
@@ -565,7 +593,7 @@ func (a *application) fontStep(c *ui.Context) {
 		if a.fontReady() {
 			state = stepDone
 		}
-		stepHead(c, "02", a.t("section.font"), state)
+		stepHead(c, "02", a.t("font.apply"), state)
 		if !a.fontReady() {
 			ui.Row(c).Gap(6).Children(func() {
 				if ui.TextInput(c.Key("font-path"), &a.fontDraft).Label(a.t("file.fonts")).Placeholder(a.t("font.supported")).Height(38).Grow(1).MinWidth(0).Disabled(a.busy).Submitted() {
@@ -574,6 +602,8 @@ func (a *application) fontStep(c *ui.Context) {
 				iconButton(c, "choose-font", a.t("font.add"), "plus", false).Disabled(a.busy).OnClick(a.chooseFont)
 			})
 			muted(c, a.t("font.drop"), 12)
+			a.importedFileList(c)
+			a.styleStep(c)
 			return
 		}
 		ui.Row(c.Key("font-card")).AlignItems(ui.Center).Gap(12).Padding(8).Background(cField).Border(1, cFieldLine).MinWidth(0).Children(func() {
@@ -586,18 +616,21 @@ func (a *application) fontStep(c *ui.Context) {
 					name = a.sourceFace.Name
 				}
 				ui.Text(c, name).FontSize(14).FontWeight(700).SingleLine()
-				muted(c, a.familyLine(), 12).SingleLine()
+				if style := a.sourceFace.Style.Subfamily; style != "" {
+					muted(c, style, 12).SingleLine()
+				}
 			})
 			iconButton(c, "choose-font", a.t("font.add"), "plus", false).Disabled(a.busy).OnClick(a.chooseFont)
 			iconButton(c, "replace-fonts", a.t("font.replace"), "file-type", false).Disabled(a.busy).OnClick(func() { a.chooseFontFiles(true) })
 			iconButton(c, "load-font", a.t("font.reload"), "rotate-ccw", false).Disabled(a.busy).OnClick(func() { a.inspectFont(a.fontDraft) })
 		})
+		a.importedFileList(c)
 		if a.hasOtherFaces() {
 			faceNames := make([]string, len(a.faces))
 			for i, face := range a.faces {
 				faceNames[i] = faceLabel(face)
 			}
-			if ui.Select(c.Key("face"), &a.faceName, faceNames).FillWidth().Label(a.t("dialog.face")).Disabled(a.busy).Changed() {
+			if fontOptions(c.Key("face"), &a.faceName, faceNames).FillWidth().Label(a.t("dialog.face")).Disabled(a.busy).Changed() {
 				for _, face := range a.faces {
 					if faceLabel(face) == a.faceName {
 						a.selectFace(face)
@@ -606,8 +639,36 @@ func (a *application) fontStep(c *ui.Context) {
 			}
 		}
 		a.axesView(c)
-		if a.settings.MatchWeights || len(a.members()) > 1 {
-			a.weightSources(c)
+		a.styleStep(c)
+		a.groupEditor(c)
+	})
+}
+
+func (a *application) importedFileList(c *ui.Context) {
+	paths := savedFontPaths(a.settings.Font)
+	if len(paths) == 0 {
+		return
+	}
+	names := map[string]int{}
+	for _, path := range paths {
+		names[strings.ToLower(filepath.Base(path))]++
+	}
+	ui.Column(c.Key("imported-files")).Gap(3).MinWidth(0).Children(func() {
+		muted(c, fmt.Sprintf("%s (%d)", a.t("font.list"), len(paths)), 12)
+		for _, path := range paths {
+			name := filepath.Base(path)
+			if names[strings.ToLower(name)] > 1 {
+				if _, hash := StoredFontLocation(path); hash != "" {
+					name += " · " + hash[:8]
+				} else {
+					name = path
+				}
+			}
+			ui.Row(c.Key(path)).AlignItems(ui.Center).Gap(8).MinWidth(0).Children(func() {
+				ui.Text(c, name).FontSize(13).SingleLine().Grow(1).MinWidth(0).Tooltip(path)
+				label := a.t("font.remove") + " " + name
+				ui.Button(c.Key("remove"), a.t("font.remove")).Label(label).Tooltip(label).Height(28).Padding(0, 10).Shrink(0).Disabled(a.busy).OnClick(func() { a.removeFontFile(path) })
+			})
 		}
 	})
 }
@@ -643,7 +704,7 @@ func (a *application) weightSources(c *ui.Context) {
 				continue
 			}
 			ui.Row(c.Key(fmt.Sprint("weight-row-", row.Target))).AlignItems(ui.Center).Gap(8).MinHeight(32).Padding(0, 10).Background(cField).Border(1, ui.RGB(36, 37, 42)).MinWidth(0).Children(func() {
-				ui.Text(c, labels[row.Target]).FontWeight(700).FontSize(13).SingleLine()
+				ui.Text(c, fmt.Sprintf("%s %d", labels[row.Target], row.Target)).FontWeight(700).FontSize(13).SingleLine()
 				ui.Text(c, "←").FontSize(13).TextColor(cDim)
 				if a.manualWeights && row.Kind != "variable" {
 					options := append([]string{a.t("weight.auto")}, a.memberLabels()...)
@@ -657,7 +718,9 @@ func (a *application) weightSources(c *ui.Context) {
 					}
 					options = append(options, synthetic)
 					selected := options[0]
-					if pin, ok := a.settings.Font.WeightFaces[row.Target]; ok {
+					if a.settings.Font.RawWeights[row.Target] {
+						selected = options[1]
+					} else if pin, ok := a.settings.Font.WeightFaces[row.Target]; ok {
 						if pin == -1 {
 							selected = options[len(options)-1]
 						} else if pin >= 0 && pin < len(members) {
@@ -680,21 +743,67 @@ func (a *application) weightSources(c *ui.Context) {
 	})
 }
 
-// The font picker needs its own line in the three-column desktop layout.
+// Short lists fit in a select. Collections can contain dozens of faces;
+// typing in a bounded combobox filters them without committing a new choice.
+func fontOptions(c *ui.Context, selected *string, options []string) ui.Element {
+	if len(options) > 8 {
+		return ui.Combobox(c, selected, options)
+	}
+	return ui.Select(c, selected, options)
+}
+
 func (a *application) assignedWeightRow(c *ui.Context, row weightRow, label string) {
 	target := row.Target
-	ui.Column(c.Key(fmt.Sprint("weight-row-", target))).Gap(4).Padding(5, 8).Background(cField).Border(1, cFieldLine).MinWidth(0).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).MinWidth(0).Children(func() {
-			ui.Text(c, fmt.Sprintf("%s %d", label, target)).FontWeight(700).FontSize(13).SingleLine().Shrink(0)
-			options := append([]string{a.t("weight.auto") + " · " + row.Source}, a.memberLabels()...)
-			selected := options[0]
-			if pin, ok := a.settings.Font.WeightFaces[target]; ok && pin >= -1 && pin+1 < len(options) {
-				selected = options[1+max(pin, 0)]
-			}
-			if ui.Select(c.Key(fmt.Sprint("weight-pin-", target)), &selected, options).Grow(1).MinWidth(0).Height(30).Label(label).Disabled(a.busy).Changed() {
-				a.setWeightSource(target, slices.Index(options, selected)-1)
-			}
+	title := fmt.Sprintf("%s %d", label, target)
+	ui.Column(c.Key(fmt.Sprint("weight-row-", target))).Gap(4).Padding(4, 6).Background(cField).Border(1, cFieldLine).MinWidth(0).Children(func() {
+		open := a.weightEdit == target
+		mark := "▸"
+		if open {
+			mark = "▾"
+		}
+		b := ui.Button(c.Key("edit"), "").FillWidth().MinHeight(32).Padding(3, 4).Background(cClear).Border(0, cClear).Label(title).Tooltip(row.Source + " · " + row.Badge).Disabled(a.busy).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(7).Children(func() {
+				ui.Text(c, mark).FontSize(12).TextColor(cMuted).Shrink(0)
+				ui.Text(c, title).FontSize(13).FontWeight(700).Shrink(0)
+				ui.Text(c, row.Source).FontSize(12).SingleLine().Grow(1).MinWidth(0)
+				badge, ink := row.Badge, cSoft
+				if a.settings.Font.RawWeights[target] || !a.settings.MatchWeights {
+					badge = a.t("weight.original")
+				}
+				if row.Kind == "synthetic" || row.Kind == "reduction" {
+					ink = cWarn
+				}
+				ui.Text(c, badge).FontSize(11).TextColor(ink).SingleLine().Shrink(0)
+			})
 		})
+		if b.Clicked() {
+			if open {
+				a.weightEdit = 0
+			} else {
+				a.weightEdit = target
+				a.selectGlobalPreview(target)
+			}
+		}
+		if a.weightEdit != target {
+			return
+		}
+		options := append([]string{a.t("weight.auto")}, a.memberLabels()...)
+		selected := options[0]
+		if pin, ok := a.settings.Font.WeightFaces[target]; ok && pin >= 0 && pin+1 < len(options) {
+			selected = options[pin+1]
+		}
+		if pin, ok := a.settings.Font.WeightFaces[target]; ok && pin == -1 {
+			selected = a.t("weight.manual") + " · " + row.Source // legacy emphasis on the current base
+			options = append(options, selected)
+		}
+		if len(options) > 8 {
+			muted(c, a.t("font.search_hint"), 11)
+		}
+		if fontOptions(c.Key("source"), &selected, options).FillWidth().MinWidth(0).Height(32).Label(title + " · " + a.t("weight.source")).Disabled(a.busy).Changed() {
+			if i := slices.Index(options, selected); i >= 0 && i <= len(a.members()) {
+				a.setWeightSource(target, i-1)
+			}
+		}
 		if a.settings.MatchWeights {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).MinWidth(0).Children(func() {
 				modes := []string{a.t("weight.adapt"), a.t("weight.original")}
@@ -705,17 +814,13 @@ func (a *application) assignedWeightRow(c *ui.Context, row weightRow, label stri
 				if ui.Select(c.Key(fmt.Sprint("weight-mode-", target)), &mode, modes).Grow(1).MinWidth(0).Height(28).Label(label + " · " + a.t("weight.adapt")).Disabled(a.busy).Changed() {
 					a.setWeightRaw(target, mode == modes[1])
 				}
-				ink := cSoft
-				if row.Kind == "synthetic" || row.Kind == "reduction" {
-					ink = cWarn
-				}
-				ui.Text(c, row.Badge).FontSize(12).TextColor(ink).SingleLine().Shrink(0)
 			})
 		}
 	})
 }
 
 func (a *application) setWeightSource(target, member int) {
+	a.previewSlot, a.previewGroup, a.previewWeight = "", "", target
 	if member < 0 {
 		delete(a.settings.Font.WeightFaces, target)
 	} else {
@@ -728,6 +833,7 @@ func (a *application) setWeightSource(target, member int) {
 }
 
 func (a *application) setWeightRaw(target int, raw bool) {
+	a.previewSlot, a.previewGroup, a.previewWeight = "", "", target
 	if raw {
 		if a.settings.Font.RawWeights == nil {
 			a.settings.Font.RawWeights = map[int]bool{}
@@ -742,6 +848,8 @@ func (a *application) setWeightRaw(target int, raw bool) {
 // pinWeight records a manual choice for a weight row: option 0 is automatic,
 // the last is synthetic emphasis, and the rest index the family members.
 func (a *application) pinWeight(target, option, count int) {
+	a.previewSlot, a.previewGroup, a.previewWeight = "", "", target
+	delete(a.settings.Font.RawWeights, target)
 	if option == 0 {
 		delete(a.settings.Font.WeightFaces, target)
 	} else {
@@ -767,14 +875,14 @@ func (a *application) groupStep(c *ui.Context) {
 		ui.Grid(c).Columns(2).Gap(6).Children(func() {
 			for _, lang := range gameLanguages {
 				selected := slices.Contains(a.settings.Languages, lang)
-				fill, line, ink, weight := cChip, cFieldLine, cSoft, 400
+				fill, line, ink, checkFill, checkInk, weight := cChip, cFieldLine, cSoft, cClear, cMuted, 400
 				if selected {
-					fill, line, ink, weight = cYellow, cYellow, cGround, 700
+					fill, line, ink, checkFill, checkInk, weight = cPanelCur, ui.RGB(78, 75, 54), cText, cYellow, cYellow, 700
 				}
-				toggle := ui.ToggleBase(c.Key(lang), &selected).MinHeight(44).Padding(6, 12).Gap(10).AlignItems(ui.Center).Background(fill).Border(1, line).MinWidth(0).Label(a.t("group." + lang)).Disabled(a.busy).Children(func() {
-					ui.Box(c).Size(14, 14).Shrink(0).Border(1.5, ink).Center().Children(func() {
+				toggle := ui.ToggleBase(c.Key(lang), &selected).MinHeight(40).Padding(6, 10).Gap(8).AlignItems(ui.Center).Background(fill).Border(1, line).MinWidth(0).Label(a.t("group." + lang)).Disabled(a.busy).Children(func() {
+					ui.Box(c).Size(15, 15).Shrink(0).Border(1.5, checkInk).Background(checkFill).Center().Children(func() {
 						if selected {
-							ui.Icon(c, icons["check"]).Size(10, 10).TextColor(ink)
+							ui.Icon(c, icons["check"]).Size(10, 10).TextColor(cGround)
 						}
 					})
 					ui.Text(c, a.t("group."+lang)).FontSize(13).FontWeight(weight).TextColor(ink).MinWidth(0)
@@ -798,24 +906,19 @@ func (a *application) groupStep(c *ui.Context) {
 			}
 		})
 		rule(c)
-		var groups []string
-		for _, lang := range gameLanguages {
-			if slices.Contains(a.settings.Languages, lang) {
-				groups = append(groups, a.t("group."+lang))
+		if len(a.settings.Languages) > 0 {
+			muted(c, a.t("scope.selected", "count", itoa(len(a.settings.Languages)), "total", itoa(len(gameLanguages))), 12)
+			if !slices.Contains(a.settings.Languages, "latin") && slices.Contains(a.appliedGroups(), "latin") {
+				ui.Text(c, a.t("scope.shared", "group", a.t("group.latin"))).FontSize(12).TextColor(cWarn)
 			}
-		}
-		if len(groups) > 0 {
-			muted(c, a.t("scope.summary", "groups", a.list(groups)), 12)
 		} else {
 			ui.Text(c, a.t("error.no_language")).FontSize(12).TextColor(cWarn)
 		}
-		muted(c, a.t("scope.mainGroups"), 11)
 		a.advancedPanels(c)
 	})
 }
 
 func (a *application) styleStep(c *ui.Context) {
-	stepHead(c, "04", a.t("section.style"), stepDefault)
 	note := func(catalog string, on bool) string {
 		if on {
 			return a.t(catalog + ".on")
@@ -831,7 +934,7 @@ func (a *application) outputStep(c *ui.Context) {
 	if !strings.EqualFold(filepath.Ext(a.settings.OutputZIP), ".zip") {
 		state = stepTodo
 	}
-	stepHead(c, "05", a.t("section.output"), state)
+	stepHead(c, "04", a.t("section.output"), state)
 	ui.Column(c.Key("mod-name-field")).Gap(6).Children(func() {
 		ui.Text(c, a.t("output.mod_name")).FontSize(13).FontWeight(700)
 		if ui.TextInput(c.Key("mod-name"), &a.settings.ModName).Label(a.t("output.mod_name")).Height(38).FillWidth().MinWidth(0).Disabled(a.busy).Changed() {
@@ -930,8 +1033,9 @@ func (a *application) footer(c *ui.Context, narrow bool, pad float32, missing []
 
 func (a *application) groupNames() string {
 	var groups []string
+	applied := a.appliedGroups()
 	for _, lang := range gameLanguages {
-		if slices.Contains(a.settings.Languages, lang) {
+		if slices.Contains(applied, lang) {
 			groups = append(groups, a.t("group."+lang))
 		}
 	}

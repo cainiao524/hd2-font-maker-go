@@ -162,7 +162,7 @@ func writeAtlasSyntheticFont(t testing.TB, path string, chars []rune, advance ui
 func assertAtlasTestWorkClean(t testing.TB, work string) {
 	t.Helper()
 	entries, err := os.ReadDir(work)
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	if len(entries) != 0 {

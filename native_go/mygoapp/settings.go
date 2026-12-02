@@ -24,6 +24,9 @@ func DefaultSettings() Settings {
 
 func LoadSettings(path string) (Settings, error) {
 	s := DefaultSettings()
+	if path == "" {
+		return s, nil
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -36,6 +39,12 @@ func LoadSettings(path string) (Settings, error) {
 	}
 	s.Locale = ResolveLocale(s.Locale)
 	migrateAtlasMode(&s)
+	// Only the old portable default travels with the installation. A ZIP
+	// explicitly selected in another directory still belongs there.
+	if oldData, _ := StoredFontLocation(s.Font.Path); oldData != "" &&
+		strings.EqualFold(filepath.Clean(s.OutputZIP), filepath.Join(oldData, "HD2-Custom-Font.zip")) {
+		s.OutputZIP = filepath.Join(filepath.Dir(path), "HD2-Custom-Font.zip")
+	}
 	return s, nil
 }
 
@@ -68,6 +77,9 @@ func migrateAtlasMode(s *Settings) {
 }
 
 func SaveSettings(path string, s Settings) error {
+	if path == "" {
+		return nil
+	}
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err

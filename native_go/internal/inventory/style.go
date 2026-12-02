@@ -238,6 +238,23 @@ func ResolveWeight(weights []uint16, pins map[int]int, target, anchor int, match
 	return index, 0, "family_face"
 }
 
+// A slot may choose a face independently of the global row. An existing pin
+// to the lone face means raw in the legacy UI, so it must not leak into an
+// explicitly adapted slot. Respect the existing single-font anchor otherwise.
+func ResolveSlotWeight(weights []uint16, pins map[int]int, target, anchor int, match, globalRaw, variableBase bool, direct int, slotRaw bool) (index, emphasis int, method string, raw bool) {
+	raw = globalRaw
+	if direct >= 0 && direct < len(weights) {
+		raw = slotRaw
+		if len(weights) > 1 {
+			pins = map[int]int{WeightRow(target): direct}
+		} else {
+			pins = nil
+		}
+	}
+	index, emphasis, method = ResolveWeight(weights, pins, target, anchor, match, raw, variableBase)
+	return
+}
+
 // A mixed selection uses the target's actual wght coordinate plus any manual
 // offset from the axis default. Lone variable fonts retain their legacy offset.
 func WeightCoordinate(minimum, initial, maximum, selected float32, target int, mixed bool) float32 {

@@ -103,24 +103,34 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 	if progress == nil {
 		progress = func(string) {}
 	}
-	if options.WorkDir != "" {
-		if err = os.MkdirAll(options.WorkDir, 0700); err != nil {
+	work := ""
+	if !options.MemoryOnly {
+		if options.WorkDir != "" {
+			if err = os.MkdirAll(options.WorkDir, 0700); err != nil {
+				return nil, err
+			}
+		}
+		work, err = os.MkdirTemp(options.WorkDir, "hd2-font-build-")
+		if err != nil {
 			return nil, err
 		}
-	}
-	work, err := os.MkdirTemp(options.WorkDir, "hd2-font-build-")
-	if err != nil {
+		defer os.RemoveAll(work)
+	} else if _, err = os.Lstat(options.OutputZIP); err == nil {
+		return nil, fmt.Errorf("output ZIP already exists; choose a new name: %s", filepath.Base(options.OutputZIP))
+	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	defer os.RemoveAll(work)
 	s := &buildState{ctx: ctx, inv: inv, ops: ops, options: options, progress: progress, work: work, styled: make(map[string]*inventory.Face), fallbacks: make(map[string][]*inventory.Face), replacements: make(map[string]replacement), changes: make(map[string][]archiveio.Resource), changed: make(map[string]*inventory.Resource), slotStyled: map[string]*inventory.Face{}, slotRepl: map[string]replacement{}}
-	s.report = &Report{Tool: "HD2 Font Mod Generator", Version: "2.2.8-preview.1", EngineProfile: "python-1.3.7-parity-v1", CreatedAt: time.Now().UTC().Format(time.RFC3339), Name: options.Name, Selections: []SelectionReport{}, Resources: []ResourceReport{}, Atlases: []AtlasReport{}, RuntimeSlots: []RuntimeReport{}, StyleAdaptation: []StyleReport{}, FontReadback: []FontVerification{}, FullReplacement: true, NoesisFamilyStylePreserved: true, Files: make(map[string]FileReport), Performance: map[string]any{"package_cache_hit": false, "cache_hits": 0, "cache_misses": 0, "style_workers": options.Workers, "merge_workers": options.Workers, "format_workers": options.Workers, "atlas_workers": options.Workers}, LosslessCompression: map[string]any{"cff_profiles": []any{}, "zip_deflate_level": options.ZIPLevel, "texture_bytes_unchanged": true, "resource_offset_aliasing": false}, Note: "Font resources and packaging verified offline; in-game rendering has not been verified. Fallback glyphs do not add game translations."}
+	s.report = &Report{Tool: "HD2 Font Mod Generator", Version: "2.2.8-preview.5", EngineProfile: "python-1.3.7-parity-v1", CreatedAt: time.Now().UTC().Format(time.RFC3339), Name: options.Name, Selections: []SelectionReport{}, Resources: []ResourceReport{}, Atlases: []AtlasReport{}, RuntimeSlots: []RuntimeReport{}, StyleAdaptation: []StyleReport{}, FontReadback: []FontVerification{}, FullReplacement: true, NoesisFamilyStylePreserved: true, Files: make(map[string]FileReport), Performance: map[string]any{"package_cache_hit": false, "cache_hits": 0, "cache_misses": 0, "style_workers": options.Workers, "merge_workers": options.Workers, "format_workers": options.Workers, "atlas_workers": options.Workers}, LosslessCompression: map[string]any{"cff_profiles": []any{}, "zip_deflate_level": options.ZIPLevel, "texture_bytes_unchanged": true, "resource_offset_aliasing": false}, Note: "Font resources and packaging verified offline; in-game rendering has not been verified. Fallback glyphs do not add game translations."}
+	if options.MemoryOnly {
+		s.report.Version = "2.2.8-single.1"
+	}
 	s.report.Performance["glyph_pipeline"] = "python-1.3.7-parity-v1"
 	if options.FontPath == "" {
 		return s.completeSimplified(generate)
 	}
 	progress("Preparing selected font")
-	raw, err := os.ReadFile(options.FontPath)
+	raw, err := s.readFont(ctx, options.FontPath)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +166,7 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 		return nil, err
 	}
 	s.sources = []weightSource{newWeightSource(s.base, raw, options.FaceIndex, sourceFace.Weight, pixelGrid, axes, options.Axes)}
-	if len(options.Family) > 0 && (options.AssignedSources || (len(axes) == 0 && options.MatchWeights)) {
+	if len(options.Family) > 0 && (options.AssignedSources || NeedsSlotMembers(options.SlotBind, options.SlotKeep, options.Languages) || (len(axes) == 0 && options.MatchWeights)) {
 		if err = s.prepareFamily(); err != nil {
 			return nil, err
 		}
@@ -185,12 +195,21 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 		return nil, err
 	}
 	if _, ok := s.selected["ru"]; ok {
-		ruFace := planned
-		if face := s.langFace["ru"]; face != nil {
-			ruFace = face
-		}
-		if missing := missingCyrillic(ruFace); len(missing) > 0 {
-			return nil, fmt.Errorf("russian font is missing %d cyrillic characters, including %s", len(missing), formatMissing(missing))
+		for _, slot := range []string{"ru.header", "ru.medium"} {
+			if s.slotKept(slot) {
+				continue
+			}
+			sources := s.sources
+			if _, _, direct := SlotFontBinding(options.SlotBind[slot]); !direct && len(s.langSources["ru"]) > 0 {
+				sources = s.langSources["ru"]
+			}
+			var faces []*inventory.Face
+			for _, source := range sources {
+				faces = append(faces, source.face)
+			}
+			if missing := missingCyrillic(&inventory.Face{Chars: unionFaces(faces...)}); len(missing) > 0 {
+				return nil, fmt.Errorf("russian font for %s is missing %d cyrillic characters, including %s", slot, len(missing), formatMissing(missing))
+			}
 		}
 	}
 	var groups []string
@@ -211,6 +230,13 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 	seen := make(map[string]bool)
 	add := func(face *inventory.Face) {
 		if face == nil || seen[face.Digest] {
+			return
+		}
+		if face.Group == "special" {
+			if specialSelected(options, face.Name) {
+				seen[face.Digest] = true
+				s.templates = append(s.templates, face)
+			}
 			return
 		}
 		if _, ok := s.selected[face.Group]; ok {
@@ -374,4 +400,11 @@ func runJobs[T any](ctx context.Context, jobs []func(context.Context) (T, error)
 		return nil, err
 	}
 	return results, nil
+}
+
+func (s *buildState) readFont(ctx context.Context, path string) ([]byte, error) {
+	if s.options.ReadFont != nil {
+		return s.options.ReadFont(ctx, path)
+	}
+	return os.ReadFile(path)
 }

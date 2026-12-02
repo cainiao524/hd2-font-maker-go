@@ -127,9 +127,14 @@ func (s *buildState) completeSimplified(generate atlasGenerator) (*Report, error
 		return nil, fmt.Errorf("simplified Chinese UI atlases were not found")
 	}
 	target := coverage.Set(s.options.SCCoverage)
-	path := filepath.Join(s.work, "ying-hei.font")
-	if err = os.WriteFile(path, face.Data, 0600); err != nil {
-		return nil, err
+	var source = atlas.Source{Name: face.Name, Data: face.Data}
+	if !s.options.MemoryOnly {
+		path := filepath.Join(s.work, "ying-hei.font")
+		if err = os.WriteFile(path, face.Data, 0600); err != nil {
+			return nil, err
+		}
+		source.FontPath = path
+		source.Data = nil
 	}
 	for _, use := range uses {
 		keys, err := atlas.GlyphKeys(use.Baked.Payload)
@@ -160,7 +165,8 @@ func (s *buildState) completeSimplified(generate atlasGenerator) (*Report, error
 		var glyphs map[rune]atlas.Glyph
 		var origInk, sourceInk, offset float64
 		if len(missing) > 0 {
-			result, err := generate(s.ctx, []atlas.Source{{FontPath: path, Charset: missing, Name: face.Name}}, atlas.Options{Executable: s.options.AtlasExecutable, WorkDir: s.work, Keys: missing, RawPixels: true, Width: w})
+			source.Charset = missing
+			result, err := generate(s.ctx, []atlas.Source{source}, atlas.Options{Executable: s.options.AtlasExecutable, WorkDir: s.work, Keys: missing, RawPixels: true, Width: w})
 			if err != nil {
 				return nil, err
 			}

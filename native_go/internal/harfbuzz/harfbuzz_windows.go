@@ -8,7 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"path/filepath"
+	"hd2font/native/internal/nativelib"
 	"runtime"
 	"sort"
 	"strings"
@@ -24,10 +24,10 @@ var ErrClosed = errors.New("HarfBuzz engine or face is closed")
 
 type Engine struct {
 	mu                                      sync.RWMutex
-	dll                                     *syscall.DLL
-	instance, subset, remap, resultFree     *syscall.Proc
-	faceCreate, faceDestroy, draw, pathFree *syscall.Proc
-	shape, shapeFree                        *syscall.Proc
+	dll                                     *nativelib.Module
+	instance, subset, remap, resultFree     *nativelib.Proc
+	faceCreate, faceDestroy, draw, pathFree *nativelib.Proc
+	shape, shapeFree                        *nativelib.Proc
 	faces                                   map[*Face]struct{}
 	version                                 uint32
 }
@@ -61,11 +61,7 @@ type nativePath struct {
 
 // Open loads the helper from an explicit directory, retaining it for a job.
 func Open(binDir string) (*Engine, error) {
-	directory, err := filepath.Abs(binDir)
-	if err != nil {
-		return nil, err
-	}
-	dll, err := syscall.LoadDLL(filepath.Join(directory, "hd2harfbuzz.dll"))
+	dll, err := nativelib.Open(binDir, "hd2harfbuzz.dll")
 	if err != nil {
 		return nil, fmt.Errorf("load native HarfBuzz: %w", err)
 	}
@@ -81,7 +77,7 @@ func Open(binDir string) (*Engine, error) {
 	}
 	for _, entry := range []struct {
 		name   string
-		target **syscall.Proc
+		target **nativelib.Proc
 	}{
 		{"hd_hb_instance", &e.instance}, {"hd_hb_subset", &e.subset},
 		{"hd_hb_remap", &e.remap}, {"hd_hb_result_free", &e.resultFree},

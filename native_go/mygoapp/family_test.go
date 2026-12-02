@@ -81,7 +81,8 @@ func TestSingleFontWeightChoicePersistsAndResetsForNewFont(t *testing.T) {
 	if inventory.SingleFontAnchor(a.settings.Font.SingleFontWeight) != 500 {
 		t.Fatal("new single font did not default to medium")
 	}
-	tt := ui.NewTester(a.view, 1140, 1100)
+	tt := ui.NewTester(a.view, 1140, 1800)
+	clickEditor(t, tt, a.t("weight.source"))
 	if output := os.Getenv("HD2_MYGO_SCREENSHOTS"); output != "" {
 		savePNG(t, filepath.Join(output, "single-default-medium.png"), tt.Image())
 	}

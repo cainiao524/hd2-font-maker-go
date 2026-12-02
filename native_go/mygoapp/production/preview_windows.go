@@ -6,9 +6,8 @@ import (
 	"context"
 	"encoding/binary"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
+	"strings"
 
 	"hd2font/native/internal/fontcore"
 	"hd2font/native/internal/harfbuzz"
@@ -42,10 +41,14 @@ func (b *Backend) preview(ctx context.Context, data []byte, req mygoapp.PreviewR
 		return mygoapp.PreviewResult{}, err
 	}
 	members := []mygoapp.FamilyFace{{Path: req.Font.Path, FaceIndex: faceIndex, Style: faceStyle(baseStyle)}}
-	if len(req.Font.Family) > 0 && (req.Font.AssignedSources() || (req.MatchWeights && len(axes) == 0)) {
-		req.Font, err = b.uniqueFamily(ctx, data, req.Font)
+	if len(req.Font.Family) > 0 && (req.AllFamily || req.SourceIndex > 0 || req.Font.AssignedSources() || (req.MatchWeights && len(axes) == 0)) {
+		var indices []int
+		req.Font, indices, err = b.uniqueFamily(ctx, data, req.Font)
 		if err != nil {
 			return mygoapp.PreviewResult{}, err
+		}
+		if indices != nil && req.SourceIndex > 0 && req.SourceIndex <= len(indices) {
+			req.SourceIndex = indices[req.SourceIndex-1] + 1
 		}
 		members = append(members, req.Font.Family...)
 	}
@@ -53,8 +56,7 @@ func (b *Backend) preview(ctx context.Context, data []byte, req mygoapp.PreviewR
 	for i, member := range members {
 		weights[i] = uint16(member.Style.Weight)
 	}
-	asDrawn := req.Font.RawWeights[inventory.WeightRow(target)]
-	index, emphasis, _ := inventory.ResolveWeight(weights, req.Font.WeightFaces, target, req.Font.SingleFontWeight, req.MatchWeights, asDrawn, len(axes) > 0)
+	index, emphasis, _, asDrawn := inventory.ResolveSlotWeight(weights, req.Font.WeightFaces, target, req.Font.SingleFontWeight, req.MatchWeights, req.Font.RawWeights[inventory.WeightRow(target)], len(axes) > 0, req.SourceIndex-1, req.SourceRaw)
 	for i, member := range members {
 		if i != index {
 			fallbacks = append(fallbacks, member)
@@ -63,11 +65,11 @@ func (b *Backend) preview(ctx context.Context, data []byte, req mygoapp.PreviewR
 	slices.SortStableFunc(fallbacks, func(x, y mygoapp.FamilyFace) int { return abs(x.Style.Weight-target) - abs(y.Style.Weight-target) })
 	if index > 0 {
 		face := members[index]
-		data, err = readSource(ctx, face.Path)
+		data, err = b.readFont(ctx, face.Path)
 		if err != nil {
 			return mygoapp.PreviewResult{}, err
 		}
-		if err = verifyStoredSource(b.userData, face.Path, data); err != nil {
+		if err = b.verifyFont(face.Path, data); err != nil {
 			return mygoapp.PreviewResult{}, err
 		}
 		faceIndex, coordinates = face.FaceIndex, nil
@@ -137,7 +139,9 @@ func (b *Backend) preview(ctx context.Context, data []byte, req mygoapp.PreviewR
 	// Keep a valid cmap when every sample character is missing. The retained
 	// character is not added to the displayed text; missing-glyph reporting stays.
 	if !matched {
-		characters = append(characters, metadata.Codepoints()[0])
+		if available := metadata.Codepoints(); len(available) > 0 {
+			characters = append(characters, available[0])
+		}
 	}
 	processor, err := fontcore.NewProcessor(b.binDir, b.workers)
 	if err != nil {
@@ -158,15 +162,22 @@ func (b *Backend) preview(ctx context.Context, data []byte, req mygoapp.PreviewR
 			return mygoapp.PreviewResult{}, err
 		}
 	}
-	if len(fallbacks) > 0 {
+	// The selected face wins where it has a glyph. Only prepare other faces
+	// for missing sample characters; large collections often cover them already.
+	remaining := slices.DeleteFunc(slices.Clone(characters), func(cp rune) bool { _, ok := metadata.Chars[cp]; return ok })
+	if len(fallbacks) > 0 && len(remaining) > 0 {
 		var parts [][]byte
 		for _, face := range fallbacks {
-			part, err := b.previewPart(ctx, hb, processor, face, characters, req.ProcessOutlines)
+			part, drawn, err := b.previewPart(ctx, hb, processor, face, remaining, req.ProcessOutlines)
 			if err != nil {
 				return mygoapp.PreviewResult{}, err
 			}
 			if part != nil {
 				parts = append(parts, part)
+				remaining = slices.DeleteFunc(remaining, func(cp rune) bool { return slices.Contains(drawn, cp) })
+				if len(remaining) == 0 {
+					break
+				}
 			}
 		}
 		if prepared, err = processor.Merge(ctx, prepared, parts); err != nil {
@@ -176,52 +187,38 @@ func (b *Backend) preview(ctx context.Context, data []byte, req mygoapp.PreviewR
 	if err := ctx.Err(); err != nil {
 		return mygoapp.PreviewResult{}, err
 	}
-	return b.renderPreviewData(ctx, prepared, req)
+	result, err := b.renderPreviewData(ctx, prepared, req)
+	if err == nil {
+		style := members[index].Style
+		result.FaceName = strings.TrimSpace(style.Family + " " + style.Subfamily)
+		if result.FaceName == "" {
+			result.FaceName = metadata.Name
+		}
+	}
+	return result, err
 }
 
 func (b *Backend) renderPreviewData(ctx context.Context, prepared []byte, req mygoapp.PreviewRequest) (mygoapp.PreviewResult, error) {
-	workRoot := filepath.Join(b.userData, "Work")
-	if err := os.MkdirAll(workRoot, 0755); err != nil {
-		return mygoapp.PreviewResult{}, err
-	}
-	ext := ".ttf"
-	if len(prepared) >= 4 && string(prepared[:4]) == "OTTO" {
-		ext = ".otf"
-	}
-	f, err := os.CreateTemp(workRoot, "preview-*"+ext)
-	if err != nil {
-		return mygoapp.PreviewResult{}, err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(prepared)
-	closeErr := f.Close()
-	if err != nil {
-		return mygoapp.PreviewResult{}, err
-	}
-	if closeErr != nil {
-		return mygoapp.PreviewResult{}, closeErr
-	}
-	req.Font = mygoapp.FontSelection{Path: f.Name(), FaceIndex: 0}
-	return (mygoapp.FontPreviewBackend{}).Preview(ctx, req)
+	return mygoapp.RenderPreparedPreview(ctx, prepared, req)
 }
 
 // previewPart prepares the sample characters of one family face for merging,
 // or returns nil when the face draws none of them.
-func (b *Backend) previewPart(ctx context.Context, hb *harfbuzz.Engine, processor *fontcore.Processor, face mygoapp.FamilyFace, characters []rune, outlines bool) ([]byte, error) {
-	data, err := readSource(ctx, face.Path)
+func (b *Backend) previewPart(ctx context.Context, hb *harfbuzz.Engine, processor *fontcore.Processor, face mygoapp.FamilyFace, characters []rune, outlines bool) ([]byte, []rune, error) {
+	data, err := b.readFont(ctx, face.Path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := verifyStoredSource(b.userData, face.Path, data); err != nil {
-		return nil, err
+	if err := b.verifyFont(face.Path, data); err != nil {
+		return nil, nil, err
 	}
 	instanced, err := hb.Instance(data, uint32(face.FaceIndex), nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	metadata, err := inventory.InspectFace(instanced)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var drawn []rune
 	for _, cp := range characters {
@@ -230,13 +227,14 @@ func (b *Backend) previewPart(ctx context.Context, hb *harfbuzz.Engine, processo
 		}
 	}
 	if len(drawn) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	subset, err := processor.Subset(ctx, instanced, drawn)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return processor.Prepare(ctx, subset, 0, nil, outlines)
+	prepared, err := processor.Prepare(ctx, subset, 0, nil, outlines)
+	return prepared, drawn, err
 }
 
 func abs(v int) int { return max(v, -v) }

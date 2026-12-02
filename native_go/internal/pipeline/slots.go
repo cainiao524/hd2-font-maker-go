@@ -29,6 +29,10 @@ func protectedBaked(archive, kind string) bool {
 }
 
 func (s *buildState) slotID(archive string, face *inventory.Face) string {
+	return GameSlotID(archive, face)
+}
+
+func GameSlotID(archive string, face *inventory.Face) string {
 	role := slotRole(face)
 	group := slotGroup(archive, face)
 	if role == "" {
@@ -38,6 +42,9 @@ func (s *buildState) slotID(archive string, face *inventory.Face) string {
 }
 
 func slotGroup(archive string, face *inventory.Face) string {
+	if face != nil && (face.Group == "special" || face.Group == "emoji") {
+		return face.Group
+	}
 	if archive == ruArchive {
 		return "ru"
 	}
@@ -106,22 +113,7 @@ func (s *buildState) replaceSlot(archive, kind string, face *inventory.Face) boo
 	if s.slotKept(s.slotID(archive, face)) {
 		return false
 	}
-	switch {
-	case archive == ruArchive:
-		_, ok := s.selected["ru"]
-		return ok
-	case archive == latinArchive:
-		_, ok := s.selected["latin"]
-		return ok
-	case face.Group == "emoji":
-		return s.options.ReplaceEmoji || s.options.IncludeSymbols
-	case face.Group == "special":
-		return specialSelected(s.options, face.Name)
-	default:
-		group := slotGroup(archive, face)
-		_, ok := s.selected[group]
-		return ok
-	}
+	return s.wouldConsider(archive, kind, face)
 }
 
 func specialSelected(options Options, name string) bool {
@@ -169,7 +161,20 @@ func (s *buildState) atlasMode(group string) string {
 	return "append"
 }
 
-func (s *buildState) cjkExtraKeys(group string, have []uint32) []uint32 {
+// Select custom coverage for this sheet, rather than assuming every slot in
+// the archive uses the language group. A directly assigned imported face may
+// supply characters absent from that group's body/title pair.
+func (s *buildState) slotSources(archive string, original *inventory.Face) []weightSource {
+	id := s.slotID(archive, original)
+	group := slotGroup(archive, original)
+	if _, _, direct := SlotFontBinding(s.options.SlotBind[id]); !direct && len(s.langSources[group]) > 0 {
+		return s.langSources[group]
+	}
+	return s.sources
+}
+
+func (s *buildState) cjkExtraKeys(use inventory.AtlasSelection, have []uint32) []uint32 {
+	group := use.Group
 	if group != "sc" && group != "tc" && group != "jp" && group != "ko" {
 		return nil
 	}
@@ -189,59 +194,33 @@ func (s *buildState) cjkExtraKeys(group string, have []uint32) []uint32 {
 		present[uint32(cp)] = true
 		extra = append(extra, uint32(cp))
 	}
-	chars := s.base.Chars
-	if face := s.langFace[group]; face != nil {
-		chars = face.Chars
-	} else if len(s.family) > 1 {
-		chars = unionFaces(s.family...)
+	var selected []*inventory.Face
+	for _, src := range s.slotSources(use.Archive, use.Template) {
+		selected = append(selected, src.face)
 	}
+	chars := unionFaces(selected...)
 	// Append takes only the custom font's characters inside the language's
 	// standard set, so a full CJK font still fits the original sheet width.
 	standard := coverage.ForLanguage(group)
-	inStandard := make(map[rune]bool, len(standard))
-	for _, cp := range standard {
-		inStandard[cp] = true
-	}
-	for cp := range chars {
-		if inStandard[cp] && s.canDraw(cp, group, mode) {
-			add(cp)
-		}
-	}
-	if mode == "complete" {
-		for _, cp := range standard {
-			if s.canDraw(cp, group, mode) {
-				add(cp)
-			}
-		}
-	}
-	return extra
-}
-
-func (s *buildState) canDraw(cp rune, group, mode string) bool {
-	var faces []*inventory.Face
-	if sources := s.langSources[group]; len(sources) > 0 {
-		for _, src := range sources {
-			faces = append(faces, src.face)
-		}
-	} else {
-		faces = []*inventory.Face{s.base}
-		faces = append(faces, s.family...)
-	}
+	faces := selected
 	if s.inv != nil {
 		faces = append(faces, s.inv.Groups[group]...)
 		if mode == "complete" {
 			faces = append(faces, s.fallbackChain(nil)...)
 		}
 	}
-	for _, face := range faces {
-		if face == nil {
+	for _, cp := range standard {
+		if _, covered := chars[cp]; !covered && mode != "complete" {
 			continue
 		}
-		if faceDraws(face, cp) {
-			return true
+		for _, face := range faces {
+			if face != nil && faceDraws(face, cp) {
+				add(cp)
+				break
+			}
 		}
 	}
-	return false
+	return extra
 }
 
 func (s *buildState) fallbackChain(already []*inventory.Face) []*inventory.Face {

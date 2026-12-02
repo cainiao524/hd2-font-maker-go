@@ -226,6 +226,55 @@ func TestGenerateSkipsUnusedFamily(t *testing.T) {
 	}
 }
 
+func TestDirectSlotSurvivesDuplicateAndDisabledMatching(t *testing.T) {
+	b := testBackend(t)
+	req := request(t)
+	req.Languages = []string{"sc"}
+	req.MatchWeights = false
+	copyPath := fontFile(t, goregular.TTF, "same-body.ttf")
+	title := fontFile(t, gomedium.TTF, "title.ttf")
+	req.Font.Family = []mygoapp.FamilyFace{{Path: copyPath}, {Path: title}}
+	req.SlotBind = map[string]string{"sc.bold": "adapt:2"}
+	pr := mygoapp.PreviewRequest{Font: req.Font, SourceIndex: 3, Text: "ABCD 1234", Weight: 700, Width: 390, Height: 160}
+	render := func(r mygoapp.PreviewRequest) []byte {
+		res, err := b.Preview(context.Background(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err = png.Encode(&buf, res.Image); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	got := render(pr)
+	pr.Font = mygoapp.FontSelection{Path: title}
+	pr.SourceIndex = 0
+	if !bytes.Equal(got, render(pr)) {
+		t.Fatal("preview drifted from the selected title")
+	}
+	b.deps.scan = func(context.Context, string, func(string)) (*inventory.Inventory, error) {
+		return &inventory.Inventory{}, nil
+	}
+	b.deps.build = func(_ context.Context, _ *inventory.Inventory, opts pipeline.Options, _ func(string)) (*pipeline.Report, error) {
+		if opts.SlotBind["sc.bold"] != "adapt:1" || len(opts.Family) != 1 || opts.AssignedSources {
+			t.Fatal("direct member lost or changed global defaults", opts.SlotBind, opts.AssignedSources)
+		}
+		data, err := os.ReadFile(opts.Family[0].Path)
+		if err != nil || !bytes.Equal(data, gomedium.TTF) {
+			t.Fatal("wrong surviving title")
+		}
+		err = os.WriteFile(opts.OutputZIP, []byte("fixture"), 0600)
+		return &pipeline.Report{Output: opts.OutputZIP, OfflineReadbackVerified: true}, err
+	}
+	if _, err := b.Generate(context.Background(), req, nil); err != nil {
+		t.Fatal(err)
+	}
+	if req.SlotBind["sc.bold"] != "adapt:2" {
+		t.Fatal("changed caller's settings")
+	}
+}
+
 // mixedFamily writes static Regular/Bold and a same-family variable font.
 // The variable sorts first, exposing accidental promotion to the base face.
 func mixedFamily(t *testing.T) (boldPath, variablePath string) {

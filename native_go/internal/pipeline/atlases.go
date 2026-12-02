@@ -290,6 +290,10 @@ func (s *buildState) prepareAtlasSources(job atlasJob) ([]atlas.Source, error) {
 				return nil, err
 			}
 		}
+		if s.options.MemoryOnly {
+			prepared[i] = atlas.Source{Data: data, Charset: source.chars, Name: source.face.Name, Custom: source.custom}
+			continue
+		}
 		path := filepath.Join(s.work, fmt.Sprintf("atlas-source-%s-%d.font", jobKey(job.custom.Digest, source.face.Digest, source.chars), i))
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			return nil, err
@@ -327,16 +331,6 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			keysByArchive[archive] = mergeKeyList(keys, extra)
 		}
 	}
-	if s.base != nil {
-		for archive, keys := range keysByArchive {
-			group, _ := inventory.AtlasGroup(archive)
-			extra := s.cjkExtraKeys(group, keys)
-			if len(extra) == 0 {
-				continue
-			}
-			keysByArchive[archive] = mergeKeyList(keys, extra)
-		}
-	}
 
 	jobIDs := make(map[string]int)
 	var jobs []atlasJob
@@ -361,7 +355,9 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			}
 		}
 		fallbacks, overridden := s.slotFallbacks[use.Archive+"/"+use.Template.Digest]
-		if !overridden {
+		if overridden {
+			family = fallbacks // these are the actual imported siblings for this slot
+		} else {
 			fallbacks = familyFallbacks(family, custom, int(use.Template.Weight))
 		}
 		original = append(fallbacks, original...)
@@ -369,6 +365,9 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			original = append(original, s.fallbackChain(original)...)
 		}
 		keys := keysByArchive[use.Archive]
+		if extra := s.cjkExtraKeys(use, keys); len(extra) > 0 {
+			keys = mergeKeyList(keys, extra)
+		}
 		sources := effectiveSources(custom, original, keys)
 		imported := userFaces(custom, family)
 		if use.Group == "latin" {
@@ -419,7 +418,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 	}
 
 	executable := s.options.AtlasExecutable
-	if executable == "" && s.options.BinDir != "" {
+	if !s.options.MemoryOnly && executable == "" && s.options.BinDir != "" {
 		for _, candidate := range []string{filepath.Join(s.options.BinDir, "msdf-atlas-gen.exe"), filepath.Join(s.options.BinDir, "vendor", "msdf-atlas-gen", "msdf-atlas-gen.exe"), filepath.Join(s.options.BinDir, "..", "..", "vendor", "msdf-atlas-gen", "msdf-atlas-gen.exe")} {
 			if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
 				executable = candidate
