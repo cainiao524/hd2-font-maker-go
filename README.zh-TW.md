@@ -32,4 +32,4 @@
 
 只選簡中會替換兩張簡中圖集，不會動俄文或西文。繁中、日文、韓文各預設含三張共用西文圖集；在西文組把三個槽位都設為保持原版即可排除它們。九種西文介面共用同一組圖集。大型字型與補字需要較多記憶體。
 
-從原始碼執行 `.\test.ps1`，再執行 `.\package.ps1 -SkipBuild`；唯一的發行附件為 `dist/HD2FontMaker.exe`。`--licenses` 會輸出內嵌授權文字。[建置說明](native_go/SOURCE_BUILD.txt) · [圖集對照](docs/LANGUAGE-ATLASES.zh-CN.txt) · [驗證紀錄](VALIDATION-2.2.8.zh-CN.txt) · [版本紀錄](RELEASE_NOTES.md) · [MIT 授權](LICENSE)。本版未逐一進遊戲驗收。
+從原始碼執行 `.\test.ps1`，再執行 `.\package.ps1 -SkipBuild`；唯一的發行附件為 `dist/HD2FontMaker.exe`。`--licenses` 會輸出內嵌授權文字。[建置說明](native_go/SOURCE_BUILD.txt) · [圖集對照](docs/LANGUAGE-ATLASES.zh-CN.txt) · [驗證紀錄](VALIDATION-2.2.9.zh-CN.txt) · [版本紀錄](RELEASE_NOTES.md) · [MIT 授權](LICENSE)。本版未逐一進遊戲驗收。

@@ -202,3 +202,51 @@ func resourceBy(inv *inventory.Inventory, archive, kind string) *inventory.Resou
 	}
 	return nil
 }
+
+func TestLatinChineseAppendsUnderTheLatinSheet(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		inv, options := pipelineFixture(t)
+		options.Languages = []string{"latin"}
+		options.LatinChinese = on
+		fake := &fakeAtlas{}
+		inked := func(ctx context.Context, sources []atlas.Source, opts atlas.Options) (*atlas.Result, error) {
+			result, err := fake.generate(ctx, sources, opts)
+			if err != nil {
+				return nil, err
+			}
+			for cp, g := range result.Glyphs {
+				g.AtlasBounds = &atlas.Bounds{Right: 1, Bottom: 1}
+				g.PlaneBounds = &atlas.Bounds{Right: .5, Bottom: .5}
+				result.Glyphs[cp] = g
+			}
+			return result, nil
+		}
+		report, err := build(context.Background(), inv, &fakeOps{}, options, nil, inked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		latin := 0
+		for _, a := range report.Atlases {
+			switch a.Group {
+			case "ru":
+				if a.AppendedChinese != 0 {
+					t.Fatalf("Russian sheet got Chinese: %+v", a)
+				}
+			case "latin":
+				latin++
+				if on && a.AppendedChinese == 0 {
+					t.Fatalf("Latin sheet has no appended Chinese: %+v", a)
+				}
+				if !on && a.AppendedChinese != 0 {
+					t.Fatalf("Chinese appended with the option off: %+v", a)
+				}
+				if on && a.OriginalSlots == nil {
+					t.Fatalf("Latin glyphs left their original slots: %+v", a)
+				}
+			}
+		}
+		if latin == 0 {
+			t.Fatal("no Latin sheet was built")
+		}
+	}
+}

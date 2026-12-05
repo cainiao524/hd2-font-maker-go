@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/draw"
@@ -71,6 +72,9 @@ type Report struct {
 	DefaultGlyphCharacters []string       `json:"default_glyph_characters"`
 	Threads                int            `json:"threads"`
 	CacheHit               bool           `json:"cache_hit"`
+	// TrimmedToOriginal counts appended characters left out because the
+	// sheet would pass MaxSheetPixels.
+	TrimmedToOriginal int `json:"trimmed_to_original,omitempty"`
 }
 
 type Result struct {
@@ -273,10 +277,19 @@ func fitSheet(run func(width, height int) (*Result, error), opts Options) (*Resu
 // maxSheetSide is the largest texture side the generator is asked for.
 const maxSheetSide = 16384
 
+// MaxSheetPixels caps one atlas sheet's area. Sheets are uncompressed RGBA8 with
+// a full mip chain, so 2048x11776 is just under 128 MiB on the GPU. 2048x11664
+// sheets load in game; a 4096x11664 Traditional Chinese pair (about 255 MiB
+// each) made D3D12 fail with E_OUTOFMEMORY and the game crash on switching to it.
+const MaxSheetPixels = 2048 * 11776
+
+// ErrOverBudget means the glyphs do not fit in MaxSheetPixels.
+var ErrOverBudget = errors.New("atlas glyphs do not fit the game's texture memory budget")
+
 // growHeight keeps the original width and lengthens the sheet until the glyphs
 // fit. The added height is not forced to a power of two. A sheet that would
 // pass maxSheetSide in height doubles its width and starts over at the
-// original height instead.
+// original height instead. No sheet is asked for past MaxSheetPixels.
 func growHeight(run func(width, height int) (*Result, error), width, height int) (*Result, error) {
 	if width < 1 || width > maxSheetSide {
 		return nil, fmt.Errorf("atlas width %d is not usable", width)
@@ -287,8 +300,11 @@ func growHeight(run func(width, height int) (*Result, error), width, height int)
 	start := height
 	var last error
 	for attempt := 0; attempt < 80; attempt++ {
-		if height > maxSheetSide {
-			if width*2 > maxSheetSide {
+		if height > maxSheetSide || width*height > MaxSheetPixels {
+			if width*2 > maxSheetSide || width*2*start > MaxSheetPixels {
+				if width*height > MaxSheetPixels {
+					return nil, fmt.Errorf("%w (%d px wide; last error: %v)", ErrOverBudget, width, last)
+				}
 				break
 			}
 			width, height = width*2, start

@@ -286,6 +286,9 @@ func (a *application) advancedPanels(c *ui.Context) {
 		a.switchRow(c, "illuminate", &a.settings.ReplaceIlluminate, "IlluminateScript1", a.t("faction.note"), false)
 		a.switchRow(c, "cyborg", &a.settings.ReplaceCyborg, "cyborgstyle", a.t("faction.note"), false)
 	})
+	a.advancedSection(c, "latin-chinese", a.t("adv.latinChinese"), a.onOff(a.settings.LatinChinese), &a.openLatinChinese, func() {
+		a.switchRow(c, "latin-chinese", &a.settings.LatinChinese, a.t("latinChinese.toggle"), a.t("latinChinese.note"), false)
+	})
 	a.advancedSection(c, "empty", a.t("adv.empty"), a.onOff(a.settings.StripEmptyGlyphs), &a.openEmpty, func() {
 		a.switchRow(c, "strip-empty", &a.settings.StripEmptyGlyphs, a.t("empty.toggle"), a.t("empty.note"), false)
 	})
