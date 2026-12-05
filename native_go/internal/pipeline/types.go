@@ -58,6 +58,12 @@ type Options struct {
 	ReplaceSteelworks bool
 	ReplaceIlluminate bool
 	ReplaceCyborg     bool
+	// LatinChinese appends the Chinese UI characters (every key of the game's
+	// Simplified and Traditional Chinese tables) under the three Latin sheets,
+	// so Chinese text the server sends to an English UI is drawn instead of
+	// '?'. The original Latin slots keep their positions and the sheet keeps
+	// its width; it only grows taller. Russian is never changed. Default off.
+	LatinChinese bool
 	// StripEmptyGlyphs drops cmap entries whose glyph has no outline so the
 	// game can fall through to the next font. Default is on.
 	StripEmptyGlyphs bool
@@ -187,6 +193,8 @@ type AtlasReport struct {
 	CustomSHA256 string `json:"custom_sha256"`
 	// OriginalSlots is set for a sheet redrawn in its shipping layout.
 	OriginalSlots *atlas.SlotReport `json:"original_slots,omitempty"`
+	// AppendedChinese counts Chinese UI characters appended under a Latin sheet.
+	AppendedChinese int `json:"appended_chinese,omitempty"`
 }
 
 type FontVerification struct {

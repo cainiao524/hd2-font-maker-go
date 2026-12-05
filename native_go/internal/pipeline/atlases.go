@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"os"
@@ -25,6 +26,7 @@ type atlasJob struct {
 	custom    *inventory.Face
 	originals []*inventory.Face
 	keys      []uint32
+	base      []uint32 // the original sheet's keys, used if keys do not fit
 	sources   []effectiveSource
 	width     int
 	height    int
@@ -332,9 +334,17 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		}
 	}
 
+	var chineseUI []uint32
+	if s.options.LatinChinese {
+		if chineseUI, err = chineseUIKeys(s.inv); err != nil {
+			return err
+		}
+	}
+
 	jobIDs := make(map[string]int)
 	var jobs []atlasJob
 	useJobs := make([]int, len(s.atlasUses))
+	stripJobs := make([]int, len(s.atlasUses))
 	extraKeys := make([][]uint32, len(s.atlasUses))
 	for i, use := range s.atlasUses {
 		custom := s.styledFor(use.Archive, use.Template)
@@ -365,6 +375,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			original = append(original, s.fallbackChain(original)...)
 		}
 		keys := keysByArchive[use.Archive]
+		base := keys
 		if extra := s.cjkExtraKeys(use, keys); len(extra) > 0 {
 			keys = mergeKeyList(keys, extra)
 		}
@@ -393,7 +404,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		if !ok {
 			j = len(jobs)
 			jobIDs[id] = j
-			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, sources: sources, width: width, height: height})
+			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, base: base, sources: sources, width: width, height: height})
 		}
 		useJobs[i] = j
 		bakedKeys, err := atlas.GlyphKeys(use.Baked.Payload)
@@ -403,6 +414,40 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		have := make(map[uint32]bool, len(bakedKeys))
 		for _, cp := range bakedKeys {
 			have[cp] = true
+		}
+		stripJobs[i] = -1
+		if use.Group == "latin" && len(chineseUI) > 0 {
+			var stripKeys []uint32
+			for _, cp := range chineseUI {
+				if !have[cp] {
+					stripKeys = append(stripKeys, cp)
+				}
+			}
+			// The custom font draws what it has; the game's Chinese faces fill
+			// the rest, as they would in a Chinese UI.
+			cjk := atlasOriginals(s.inv, "", "sc", true)
+			sort.SliceStable(cjk, func(a, b int) bool {
+				return distance(int(cjk[a].Weight), int(use.Template.Weight)) < distance(int(cjk[b].Weight), int(use.Template.Weight))
+			})
+			cjk = append(append([]*inventory.Face(nil), fallbacks...), cjk...)
+			stripSources := effectiveSources(custom, cjk, stripKeys)
+			for k := range stripSources {
+				if imported[stripSources[k].face.Digest] {
+					stripSources[k].custom = true
+				}
+			}
+			sw, _, err := originalAtlasSize(use.Texture)
+			if err != nil {
+				return err
+			}
+			id := "strip|" + atlasJobID(custom, stripKeys, stripSources) + fmt.Sprintf("|%d", sw)
+			k, ok := jobIDs[id]
+			if !ok {
+				k = len(jobs)
+				jobIDs[id] = k
+				jobs = append(jobs, atlasJob{custom: custom, originals: cjk, keys: stripKeys, base: stripKeys, sources: stripSources, width: sw, height: 256})
+			}
+			stripJobs[i] = k
 		}
 		for _, cp := range keys {
 			if !have[cp] {
@@ -441,13 +486,27 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 	var generators []func(context.Context) (atlasOutput, error)
 	for index, job := range jobs {
 		generators = append(generators, func(ctx context.Context) (atlasOutput, error) {
-			keys := make([]rune, 0, len(job.keys))
-			for _, cp := range job.keys {
-				if cp <= utf8.MaxRune && utf8.ValidRune(rune(cp)) {
-					keys = append(keys, rune(cp))
+			runes := func(list []uint32) []rune {
+				keys := make([]rune, 0, len(list))
+				for _, cp := range list {
+					if cp <= utf8.MaxRune && utf8.ValidRune(rune(cp)) {
+						keys = append(keys, rune(cp))
+					}
+				}
+				return keys
+			}
+			opts := atlas.Options{Executable: executable, WorkDir: s.work, Keys: runes(job.keys), Threads: threads, RawPixels: true, Width: job.width, Height: job.height}
+			result, err := generate(ctx, fontSources[index], opts)
+			if errors.Is(err, atlas.ErrOverBudget) && len(job.base) < len(job.keys) {
+				// The appended characters would make a sheet the game cannot
+				// load. Draw only the original sheet's characters instead; the
+				// table drops appended keys that got no glyph.
+				opts.Keys = runes(job.base)
+				result, err = generate(ctx, fontSources[index], opts)
+				if err == nil {
+					result.Report.TrimmedToOriginal = len(job.keys) - len(job.base)
 				}
 			}
-			result, err := generate(ctx, fontSources[index], atlas.Options{Executable: executable, WorkDir: s.work, Keys: keys, Threads: threads, RawPixels: true, Width: job.width, Height: job.height})
 			if err != nil {
 				return atlasOutput{}, err
 			}
@@ -485,6 +544,13 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 				return err
 			}
 		}
+		appended := 0
+		if k := stripJobs[i]; k >= 0 {
+			glyphs, sheet, pixels, appended, err = appendStrip(glyphs, sheet, pixels, outputs[k].result)
+			if err != nil {
+				return err
+			}
+		}
 		w, h := sheet.Bounds().Dx(), sheet.Bounds().Dy()
 		if err = s.put(use.Baked, glyphs, nil, nil); err != nil {
 			return err
@@ -496,7 +562,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		if err = s.put(use.Texture, main, stream, gpu); err != nil {
 			return err
 		}
-		s.report.Atlases = append(s.report.Atlases, AtlasReport{result.Report, use.Archive, use.Group, w, h, len(result.Glyphs), fmt.Sprintf("%016x", use.Baked.Entry.NameID), fmt.Sprintf("%016x", use.Texture.Entry.NameID), use.Template.Name, int(use.Template.Weight), s.styledFor(use.Archive, use.Template).Digest, slots})
+		s.report.Atlases = append(s.report.Atlases, AtlasReport{result.Report, use.Archive, use.Group, w, h, len(result.Glyphs), fmt.Sprintf("%016x", use.Baked.Entry.NameID), fmt.Sprintf("%016x", use.Texture.Entry.NameID), use.Template.Name, int(use.Template.Weight), s.styledFor(use.Archive, use.Template).Digest, slots, appended})
 		if s.options.CompleteSC && use.Archive == scArchive {
 			s.report.SCTables = append(s.report.SCTables, SCTableReport{
 				ID: fmt.Sprintf("%016x", use.Baked.Entry.NameID), Mode: "custom",
@@ -508,6 +574,74 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 	}
 	s.report.ModeSizes = append(s.report.ModeSizes, s.modeSizes()...)
 	return nil
+}
+
+// chineseUIKeys is every key of the game's Simplified and Traditional Chinese
+// tables: the characters the game itself uses for Chinese text.
+func chineseUIKeys(inv *inventory.Inventory) ([]uint32, error) {
+	keys := make(map[uint32]bool)
+	for _, r := range inv.Resources {
+		if r.Kind != "font" {
+			continue
+		}
+		if group, known := inventory.AtlasGroup(r.Archive); !known || (group != "sc" && group != "tc") {
+			continue
+		}
+		row, err := atlas.GlyphKeys(r.Payload)
+		if err != nil {
+			return nil, err
+		}
+		for _, cp := range row {
+			if cp > 0x2E7F { // CJK punctuation and ideographs; Latin stays as shipped
+				keys[cp] = true
+			}
+		}
+	}
+	return sortedKeys(keys), nil
+}
+
+// appendStrip puts the generated strip under a finished sheet and appends its
+// glyphs to the table. Existing rows keep their positions. A strip that would
+// pass the texture budget is left out.
+func appendStrip(table []byte, sheet *image.NRGBA, pixels []byte, strip *atlas.Result) ([]byte, *image.NRGBA, []byte, int, error) {
+	w, h := sheet.Bounds().Dx(), sheet.Bounds().Dy()
+	if strip == nil || strip.Image == nil || w*(h+strip.Image.Bounds().Dy()) > atlas.MaxSheetPixels {
+		return table, sheet, pixels, 0, nil
+	}
+	have, err := atlas.GlyphKeys(table)
+	if err != nil {
+		return nil, nil, nil, 0, err
+	}
+	present := make(map[uint32]bool, len(have))
+	for _, cp := range have {
+		present[cp] = true
+	}
+	glyphs := make(map[rune]atlas.Glyph, len(strip.Glyphs))
+	var keys []uint32
+	for cp, g := range strip.Glyphs {
+		if g.AtlasBounds == nil || present[uint32(cp)] {
+			continue // only drawn glyphs; a blank row would stop the fallback
+		}
+		glyphs[cp] = g
+		keys = append(keys, uint32(cp))
+	}
+	if len(keys) == 0 {
+		return table, sheet, pixels, 0, nil
+	}
+	atlas.ShiftY(glyphs, h)
+	combined, err := atlas.AppendImage(sheet, strip.Image)
+	if err != nil {
+		return nil, nil, nil, 0, err
+	}
+	out, err := atlas.AppendGlyphTable(table, w, combined.Bounds().Dy(), glyphs, keys)
+	if err != nil {
+		return nil, nil, nil, 0, err
+	}
+	mips, err := atlas.TexturePixels(combined)
+	if err != nil {
+		return nil, nil, nil, 0, err
+	}
+	return out, combined, mips, len(keys), nil
 }
 
 // inOriginalSlots reports the groups whose sheets keep their shipping layout:

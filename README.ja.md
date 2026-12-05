@@ -32,4 +32,4 @@
 
 簡体字のみなら簡体字用のアトラス 2 枚だけを変更します。繁体字・日本語・韓国語では共通の欧文アトラス 3 枚も対象です。欧文の 3 スロットをすべてオリジナルに設定すれば除外できます。ロシア語は別グループです。大きなフォントではメモリ使用量が増えます。
 
-ソースからは `.\test.ps1`、続いて `.\package.ps1 -SkipBuild` を実行します。配布対象は `dist/HD2FontMaker.exe` のみです。`--licenses` でライセンスを表示できます。[ビルド手順](native_go/SOURCE_BUILD.txt) · [アトラス対応表](docs/LANGUAGE-ATLASES.zh-CN.txt) · [検証記録](VALIDATION-2.2.8.zh-CN.txt) · [変更履歴](RELEASE_NOTES.md) · [MIT](LICENSE)。本版の全言語・全画面でのゲーム内表示は未検証です。
+ソースからは `.\test.ps1`、続いて `.\package.ps1 -SkipBuild` を実行します。配布対象は `dist/HD2FontMaker.exe` のみです。`--licenses` でライセンスを表示できます。[ビルド手順](native_go/SOURCE_BUILD.txt) · [アトラス対応表](docs/LANGUAGE-ATLASES.zh-CN.txt) · [検証記録](VALIDATION-2.2.9.zh-CN.txt) · [変更履歴](RELEASE_NOTES.md) · [MIT](LICENSE)。本版の全言語・全画面でのゲーム内表示は未検証です。

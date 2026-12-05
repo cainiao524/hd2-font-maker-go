@@ -112,6 +112,7 @@ type BuildRequest struct {
 	ReplaceIlluminate bool                     `json:"replace_illuminate,omitempty"`
 	ReplaceCyborg     bool                     `json:"replace_cyborg,omitempty"`
 	StripEmptyGlyphs  bool                     `json:"strip_empty_glyphs,omitempty"`
+	LatinChinese      bool                     `json:"latin_chinese,omitempty"`
 }
 
 type PreviewRequest struct {

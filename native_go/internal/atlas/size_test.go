@@ -35,3 +35,20 @@ func TestGrowHeightWidensOnlyPastTheLimit(t *testing.T) {
 		t.Fatalf("widened before reaching the height limit: %v", sizes)
 	}
 }
+
+func TestGrowHeightStopsAtTheTextureBudget(t *testing.T) {
+	var sizes [][2]int
+	run := func(width, height int) (*Result, error) {
+		sizes = append(sizes, [2]int{width, height})
+		return nil, errors.New("Error: Could not fit 9000 out of 16201 glyphs into the atlas.")
+	}
+	_, err := growHeight(run, 2048, 2304)
+	if !errors.Is(err, ErrOverBudget) {
+		t.Fatalf("err = %v, want ErrOverBudget", err)
+	}
+	for _, size := range sizes {
+		if size[0]*size[1] > MaxSheetPixels {
+			t.Fatalf("asked for %v, past the texture budget", size)
+		}
+	}
+}

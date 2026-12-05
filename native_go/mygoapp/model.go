@@ -77,7 +77,7 @@ type application struct {
 	openWeightDetails bool
 	modeLanguage      string
 	// Advanced panels start collapsed.
-	openSlots, openModes, openEmoji, openFaction, openEmpty bool
+	openSlots, openModes, openEmoji, openFaction, openEmpty, openLatinChinese bool
 	slotFlags                                               map[string]*bool
 	modeChoice                                              map[string]*int
 	// done keeps the completion panel until settings change; generating marks

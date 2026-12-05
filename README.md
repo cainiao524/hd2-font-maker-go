@@ -51,4 +51,4 @@
 
 本机命令行也可使用 `HD2FontMaker.exe --font <字体> --game <游戏目录> --languages sc`；可选 `--output <新 ZIP>`。仅传 `--font` 会打开预览界面。`--licenses` 输出内置许可。请只分发你有权分享的字体或 Mod。
 
-[构建说明](native_go/SOURCE_BUILD.txt) · [2.2.8 验证记录](VALIDATION-2.2.8.zh-CN.txt) · [历史发布说明](RELEASE_NOTES.md) · [MIT 许可](LICENSE)。使用者的游戏内 A/B 已确认标题不会自行加粗；本版的补丁已离线回读，未做逐语言游戏内验收。
+[构建说明](native_go/SOURCE_BUILD.txt) · [2.2.9 验证记录](VALIDATION-2.2.9.zh-CN.txt) · [历史发布说明](RELEASE_NOTES.md) · [MIT 许可](LICENSE)。使用者的游戏内 A/B 已确认标题不会自行加粗；本版的补丁已离线回读，未做逐语言游戏内验收。

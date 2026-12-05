@@ -60,6 +60,7 @@ func run(ctx context.Context, args []string, output, progress io.Writer) error {
 	flags.BoolVar(&options.IncludeSymbols, "symbols", false, "replace the Noto Emoji slot")
 	flags.BoolVar(&options.ReplaceEmoji, "emoji", false, "replace only the Noto Emoji slot")
 	flags.BoolVar(&options.ReplaceSteelworks, "steelworks", false, "replace Steelworks")
+	flags.BoolVar(&options.LatinChinese, "latin-chinese", false, "append Chinese UI characters under the Latin sheets for English UIs")
 	flags.BoolVar(&options.ReplaceIlluminate, "illuminate", false, "replace IlluminateScript1")
 	flags.BoolVar(&options.ReplaceCyborg, "cyborg", false, "replace cyborgstyle")
 	strip := true

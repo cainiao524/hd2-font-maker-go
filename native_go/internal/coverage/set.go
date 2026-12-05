@@ -53,8 +53,18 @@ func Set(name string) []rune {
 }
 
 // ForLanguage is the completion repertoire for one CJK atlas.
-// Traditional uses Big5. Japanese uses JIS X 0208. Korean uses KS X 1001.
-func ForLanguage(group string) []rune { return Set(group) }
+// Traditional uses Big5 symbols plus its level-1 common hanzi (A140-C67E):
+// all 13,000 Big5 hanzi do not fit one game texture. Japanese uses JIS X 0208.
+// Korean uses KS X 1001.
+func ForLanguage(group string) []rune {
+	if group == "tc" {
+		return append([]rune(nil), big5Common...)
+	}
+	return Set(group)
+}
+
+// Big5Common is Big5 symbols and level-1 hanzi, the Traditional atlas set.
+func Big5Common() []rune { return append([]rune(nil), big5Common...) }
 
 var (
 	tongyong     []rune
@@ -63,6 +73,7 @@ var (
 	gbAll        []rune
 	generalUnion []rune
 	big5Set      []rune
+	big5Common   []rune
 	jisSet       []rune
 	ksSet        []rune
 )
@@ -105,6 +116,7 @@ func init() {
 	gbAll = union(gbHan, gbSym)
 	generalUnion = union(tongyong, gbAll)
 	big5Set = decodeRepertoire(traditionalchinese.Big5, big5Bytes())
+	big5Common = decodeRepertoire(traditionalchinese.Big5, big5CommonBytes())
 	jisSet = decodeRepertoire(japanese.EUCJP, eucPairs(0xA1, 0xFE))
 	ksSet = decodeRepertoire(korean.EUCKR, eucPairs(0xA1, 0xFE))
 }
@@ -126,6 +138,18 @@ func big5Bytes() [][]byte {
 			for trail := span[0]; trail <= span[1]; trail++ {
 				out = append(out, []byte{byte(lead), byte(trail)})
 			}
+		}
+	}
+	return out
+}
+
+// big5CommonBytes is A140-A3FE (symbols) and A440-C67E (level-1 hanzi).
+func big5CommonBytes() [][]byte {
+	var out [][]byte
+	for _, seq := range big5Bytes() {
+		code := int(seq[0])<<8 | int(seq[1])
+		if code >= 0xA140 && code <= 0xC67E {
+			out = append(out, seq)
 		}
 	}
 	return out

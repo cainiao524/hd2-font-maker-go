@@ -32,4 +32,4 @@
 
 간체 중국어만 선택하면 간체 아틀라스 두 장만 바뀝니다. 번체 중국어, 일본어, 한국어에는 기본적으로 공용 서양어 아틀라스 세 장이 포함됩니다. 서양어 슬롯 세 개를 원본 유지로 설정하면 제외됩니다. 러시아어는 별도 그룹입니다. 큰 글꼴과 아틀라스에는 더 많은 메모리가 필요합니다.
 
-소스에서는 `.\test.ps1` 실행 후 `.\package.ps1 -SkipBuild`로 확인하세요. 배포 파일은 `dist/HD2FontMaker.exe` 하나입니다. `--licenses`로 내장 라이선스를 확인할 수 있습니다. [빌드 안내](native_go/SOURCE_BUILD.txt) · [언어와 아틀라스](docs/LANGUAGE-ATLASES.zh-CN.txt) · [검증 기록](VALIDATION-2.2.8.zh-CN.txt) · [변경 이력](RELEASE_NOTES.md) · [MIT](LICENSE). 이 버전의 모든 언어와 화면을 게임 안에서 확인하지는 않았습니다.
+소스에서는 `.\test.ps1` 실행 후 `.\package.ps1 -SkipBuild`로 확인하세요. 배포 파일은 `dist/HD2FontMaker.exe` 하나입니다. `--licenses`로 내장 라이선스를 확인할 수 있습니다. [빌드 안내](native_go/SOURCE_BUILD.txt) · [언어와 아틀라스](docs/LANGUAGE-ATLASES.zh-CN.txt) · [검증 기록](VALIDATION-2.2.9.zh-CN.txt) · [변경 이력](RELEASE_NOTES.md) · [MIT](LICENSE). 이 버전의 모든 언어와 화면을 게임 안에서 확인하지는 않았습니다.

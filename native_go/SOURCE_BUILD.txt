@@ -24,7 +24,7 @@ processing, slot and language scope, native atlas parity, packaging and readback
 Private fixtures and optional independent Python/reference oracles are not shipped.
 Embedded notices can be printed with HD2FontMaker.exe --licenses.
 
-Shipping since v2.2.8: attach exactly dist/HD2FontMaker.exe to the GitHub Release.
+Shipping since v2.2.8 (current v2.2.9): attach exactly dist/HD2FontMaker.exe to the GitHub Release.
 Do not upload a whole dist folder, a Windows bundle, an extra checksum file,
 private fonts, generated mods, settings or test captures. Put the asset SHA-256
 in the release notes. GitHub generates its own source archives from the tag.
