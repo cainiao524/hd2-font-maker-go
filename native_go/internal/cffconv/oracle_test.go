@@ -112,6 +112,7 @@ func TestFontToolsOracle(t *testing.T) {
 		BBox   [4]int16
 		UPM    uint16
 		Glyphs []oracleGlyph
+		CID    bool
 	}
 	request := struct{ Tables []oracleTable }{}
 	for _, upm := range []uint16{1000, 2048, 16384} {
@@ -121,13 +122,23 @@ func TestFontToolsOracle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		request.Tables = append(request.Tables, oracleTable{name, data, bbox, upm, fixtures})
+		request.Tables = append(request.Tables, oracleTable{name, data, bbox, upm, fixtures, false})
 	}
 	single, err := Table("OnlyNotdef", charstrings[:1], [4]int16{}, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.Tables = append(request.Tables, oracleTable{"OnlyNotdef", single, [4]int16{}, 1000, fixtures[:1]})
+	request.Tables = append(request.Tables, oracleTable{"OnlyNotdef", single, [4]int16{}, 1000, fixtures[:1], false})
+	cidData, err := cidTable("SyntheticCID", charstrings, [4]int16{-1000, -1000, 1000, 1000}, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Tables = append(request.Tables, oracleTable{"SyntheticCID", cidData, [4]int16{-1000, -1000, 1000, 1000}, 1024, fixtures, true})
+	singleCID, err := cidTable("OnlyNotdefCID", charstrings[:1], [4]int16{}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Tables = append(request.Tables, oracleTable{"OnlyNotdefCID", singleCID, [4]int16{}, 1000, fixtures[:1], true})
 	input, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)

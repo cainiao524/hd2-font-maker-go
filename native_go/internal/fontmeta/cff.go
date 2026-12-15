@@ -272,30 +272,107 @@ func registerCFF(data, template []byte, names []nameRecord) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(global) != 0 || find(h.top, 0x0c1e) != nil || find(h.top, 0x0c24) != nil || find(h.top, 0x0c25) != nil {
-		return nil, fmt.Errorf("output CFF must be name-keyed without subroutines")
+	if len(global) != 0 {
+		return nil, fmt.Errorf("output CFF contains global subroutines")
 	}
-	if private := find(h.top, 18); private != nil {
-		if len(private.args) != 2 {
-			return nil, fmt.Errorf("invalid CFF Private DICT")
+	hasROS := find(h.top, 0x0c1e) != nil
+	fdArrayEntry := find(h.top, 0x0c24)
+	fdSelectEntry := find(h.top, 0x0c25)
+	isCID := hasROS || fdArrayEntry != nil || fdSelectEntry != nil
+	var fds [][]dictEntry
+	var fdArrayOff, fdArrayEnd int
+	if !isCID {
+		if private := find(h.top, 18); private != nil {
+			if len(private.args) != 2 {
+				return nil, fmt.Errorf("invalid CFF Private DICT")
+			}
+			size, e := integer(private.args[0])
+			if e != nil {
+				return nil, e
+			}
+			offset, e := integer(private.args[1])
+			if e != nil {
+				return nil, e
+			}
+			if offset > len(data) || size > len(data)-offset {
+				return nil, fmt.Errorf("CFF Private DICT outside table")
+			}
+			entries, e := readDict(data[offset : offset+size])
+			if e != nil {
+				return nil, e
+			}
+			if find(entries, 19) != nil {
+				return nil, fmt.Errorf("output CFF contains local subroutines")
+			}
 		}
-		size, e := integer(private.args[0])
-		if e != nil {
-			return nil, e
+	} else {
+		if len(h.top) == 0 || h.top[0].op != 0x0c1e || len(h.top[0].args) != 3 ||
+			fdArrayEntry == nil || len(fdArrayEntry.args) != 1 ||
+			fdSelectEntry == nil || len(fdSelectEntry.args) != 1 ||
+			find(h.top, 18) != nil {
+			return nil, fmt.Errorf("invalid CID-keyed CFF Top DICT")
 		}
-		offset, e := integer(private.args[1])
-		if e != nil {
-			return nil, e
+		if _, err = sidString(h, h.top[0].args[0]); err != nil {
+			return nil, err
 		}
-		if offset > len(data) || size > len(data)-offset {
-			return nil, fmt.Errorf("CFF Private DICT outside table")
+		if _, err = sidString(h, h.top[0].args[1]); err != nil {
+			return nil, err
 		}
-		entries, e := readDict(data[offset : offset+size])
-		if e != nil {
-			return nil, e
+		if _, err = integer(h.top[0].args[2]); err != nil {
+			return nil, err
 		}
-		if find(entries, 19) != nil {
-			return nil, fmt.Errorf("output CFF contains local subroutines")
+		fdSelectOff, err := integer(fdSelectEntry.args[0])
+		if err != nil {
+			return nil, err
+		}
+		if fdSelectOff < h.body || fdSelectOff >= len(data) {
+			return nil, fmt.Errorf("CFF FDSelect outside body")
+		}
+		fdArrayOff, err = integer(fdArrayEntry.args[0])
+		if err != nil {
+			return nil, err
+		}
+		if fdArrayOff < h.body || fdArrayOff > len(data) {
+			return nil, fmt.Errorf("CFF FDArray outside body")
+		}
+		var rawFDs [][]byte
+		rawFDs, fdArrayEnd, err = readIndex(data, fdArrayOff)
+		if err != nil {
+			return nil, err
+		}
+		if len(rawFDs) == 0 {
+			return nil, fmt.Errorf("empty CFF FDArray")
+		}
+		fds = make([][]dictEntry, len(rawFDs))
+		for k, rawFD := range rawFDs {
+			fdEntries, e := readDict(rawFD)
+			if e != nil {
+				return nil, e
+			}
+			if private := find(fdEntries, 18); private != nil {
+				if len(private.args) != 2 {
+					return nil, fmt.Errorf("invalid CFF Private DICT")
+				}
+				size, e := integer(private.args[0])
+				if e != nil {
+					return nil, e
+				}
+				offset, e := integer(private.args[1])
+				if e != nil {
+					return nil, e
+				}
+				if offset < h.body || offset > len(data) || size > len(data)-offset || (offset > fdArrayOff && offset < fdArrayEnd) {
+					return nil, fmt.Errorf("CFF Private DICT outside table")
+				}
+				privEntries, e := readDict(data[offset : offset+size])
+				if e != nil {
+					return nil, e
+				}
+				if find(privEntries, 19) != nil {
+					return nil, fmt.Errorf("output CFF contains local subroutines")
+				}
+			}
+			fds[k] = fdEntries
 		}
 	}
 	cs := find(h.top, 17)
@@ -368,22 +445,38 @@ func registerCFF(data, template []byte, names []nameRecord) ([]byte, error) {
 			sids[string(s)] = 391 + i
 		}
 	}
+	internSID := func(value []byte) (int, error) {
+		if sid, ok := sids[string(value)]; ok {
+			return sid, nil
+		}
+		sid := 391 + len(strs)
+		if sid >= 65000 {
+			return 0, fmt.Errorf("name-keyed CFF SID capacity exhausted")
+		}
+		strs = append(strs, value)
+		sids[string(value)] = sid
+		return sid, nil
+	}
 	updates := map[uint16]dictNumber{}
 	for _, op := range []uint16{2, 3, 4} {
 		value, ok := identity[op]
 		if !ok {
 			continue
 		}
-		sid, ok := sids[string(value)]
-		if !ok {
-			sid = 391 + len(strs)
-			if sid >= 65000 {
-				return nil, fmt.Errorf("name-keyed CFF SID capacity exhausted")
-			}
-			strs = append(strs, value)
-			sids[string(value)] = sid
+		sid, e := internSID(value)
+		if e != nil {
+			return nil, e
 		}
 		updates[op] = number(sid)
+	}
+	if isCID && len(fds) == 1 {
+		if fn := find(fds[0], 0x0c26); fn != nil {
+			sid, e := internSID(fontNames[0])
+			if e != nil {
+				return nil, e
+			}
+			fn.args = []dictNumber{number(sid)}
+		}
 	}
 	if italic != nil {
 		updates[0x0c02] = *italic
@@ -402,20 +495,68 @@ func registerCFF(data, template []byte, names []nameRecord) ([]byte, error) {
 			entries = append(entries, dictEntry{op, []dictNumber{value}})
 		}
 	}
+	encodeFDs := func(delta, fdDelta int) ([]byte, error) {
+		objects := make([][]byte, len(fds))
+		for k, fdEntries := range fds {
+			var result []byte
+			for _, entry := range fdEntries {
+				for i, arg := range entry.args {
+					if entry.op == 18 && i == 1 {
+						orig, e := integer(arg)
+						if e != nil {
+							return nil, e
+						}
+						shifted := int64(orig) + int64(delta)
+						if orig >= fdArrayEnd {
+							shifted += int64(fdDelta)
+						}
+						if shifted > math.MaxInt32 || shifted < 0 {
+							return nil, fmt.Errorf("unsupported CFF offset outside body")
+						}
+						result = append(result, number(int(shifted)).raw...)
+					} else {
+						result = append(result, arg.raw...)
+					}
+				}
+				if entry.op >= 0x0c00 {
+					result = append(result, 12, byte(entry.op))
+				} else {
+					result = append(result, byte(entry.op))
+				}
+			}
+			objects[k] = result
+		}
+		return makeIndex(objects)
+	}
+	fdDelta := 0
+	if isCID {
+		probe, e := encodeFDs(0, 0)
+		if e != nil {
+			return nil, e
+		}
+		fdDelta = len(probe) - (fdArrayEnd - fdArrayOff)
+	}
 	encode := func(delta int) ([]byte, error) {
 		var result []byte
 		for _, entry := range entries {
 			for i, arg := range entry.args {
-				relocate := entry.op == 17 || entry.op == 18 && i == 1 || entry.op == 15 && arg.value > 2 || entry.op == 16 && arg.value > 1
+				relocate := entry.op == 17 || entry.op == 18 && i == 1 || entry.op == 15 && arg.value > 2 || entry.op == 16 && arg.value > 1 || entry.op == 0x0c24 || entry.op == 0x0c25
 				if relocate {
 					offset, e := integer(arg)
 					if e != nil {
 						return nil, e
 					}
-					if offset < h.body || offset > len(data) || int64(offset)+int64(delta) > math.MaxInt32 || offset+delta < 0 {
+					if offset < h.body || offset > len(data) || (isCID && offset > fdArrayOff && offset < fdArrayEnd) {
 						return nil, fmt.Errorf("unsupported CFF offset outside body")
 					}
-					result = append(result, number(offset+delta).raw...)
+					shifted := int64(offset) + int64(delta)
+					if isCID && offset >= fdArrayEnd {
+						shifted += int64(fdDelta)
+					}
+					if shifted > math.MaxInt32 || shifted < 0 {
+						return nil, fmt.Errorf("unsupported CFF offset outside body")
+					}
+					result = append(result, number(int(shifted)).raw...)
 				} else {
 					result = append(result, arg.raw...)
 				}
@@ -445,7 +586,8 @@ func registerCFF(data, template []byte, names []nameRecord) ([]byte, error) {
 		return nil, err
 	}
 	prefix := int(data[2]) + len(nameIndex) + len(topIndex) + len(stringIndex) + (h.body - h.globalStart)
-	top, err = encode(prefix - h.body)
+	delta := prefix - h.body
+	top, err = encode(delta)
 	if err != nil {
 		return nil, err
 	}
@@ -458,8 +600,18 @@ func registerCFF(data, template []byte, names []nameRecord) ([]byte, error) {
 	out = append(out, topIndex...)
 	out = append(out, stringIndex...)
 	out = append(out, data[h.globalStart:h.body]...)
-	// Every byte after the indexes is retained, including CharStrings, charset,
-	// Private DICT widths, and any padding. Only absolute Top DICT offsets move.
-	out = append(out, data[h.body:]...)
+	if isCID {
+		newFDArray, e := encodeFDs(delta, fdDelta)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, data[h.body:fdArrayOff]...)
+		out = append(out, newFDArray...)
+		out = append(out, data[fdArrayEnd:]...)
+	} else {
+		// Every byte after the indexes is retained, including CharStrings, charset,
+		// Private DICT widths, and any padding. Only absolute Top DICT offsets move.
+		out = append(out, data[h.body:]...)
+	}
 	return out, nil
 }

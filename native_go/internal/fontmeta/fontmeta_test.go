@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/tdewolff/font"
 	"hd2font/native/internal/cffconv"
 	"hd2font/native/internal/geometry"
 	"hd2font/native/internal/sfntio"
@@ -169,8 +170,43 @@ func TestRegisterRejectsUnsupportedOutputAndMalformedTables(t *testing.T) {
 	if _, err := Register([]byte("bad"), ref); err == nil {
 		t.Fatal("accepted malformed SFNT")
 	}
-	if _, err := Register(read(t, filepath.Join("..", "harfbuzz", "testdata", "cid.otf")), ref); err == nil {
-		t.Fatal("accepted unsupported CID output")
+	if _, err := Register(read(t, filepath.Join("..", "harfbuzz", "testdata", "cid.otf")), ref); err != nil {
+		t.Fatalf("rejected supported CID output: %v", err)
+	}
+	// Reject global subroutines.
+	withGlobal := parse(t, generatedCFF(t))
+	cff := withGlobal.Tables["CFF "]
+	h, err := parseCFF(cff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badGlobal := append([]byte(nil), cff[:h.globalStart]...)
+	badGlobal = append(badGlobal, 0, 1, 1, 1, 2, 11) // 1 global subr: return
+	badGlobal = append(badGlobal, cff[h.body:]...)
+	withGlobal.Tables["CFF "] = badGlobal
+	if _, err := Register(encoded(t, withGlobal), ref); err == nil {
+		t.Fatal("accepted CFF with global subroutines")
+	}
+	// Reject local subroutines (op 19 inside Private DICT).
+	withLocal := parse(t, generatedCFF(t))
+	cffLocal := append([]byte(nil), withLocal.Tables["CFF "]...)
+	cffLocal[len(cffLocal)-1] = 19
+	withLocal.Tables["CFF "] = cffLocal
+	if _, err := Register(encoded(t, withLocal), ref); err == nil {
+		t.Fatal("accepted CFF with local subroutines")
+	}
+	// Reject partial CID Top DICT (ROS without FDArray/FDSelect).
+	badCIDName, _ := makeIndex([][]byte{[]byte("BadCID")})
+	badCIDTop, _ := makeIndex([][]byte{{248, 27, 248, 28, 139, 12, 30, 139, 17}}) // ROS(391,392,0), CharStrings 0
+	badCIDStrs, _ := makeIndex([][]byte{[]byte("Adobe"), []byte("Identity")})
+	badCID := append([]byte{1, 0, 4, 4}, badCIDName...)
+	badCID = append(badCID, badCIDTop...)
+	badCID = append(badCID, badCIDStrs...)
+	badCID = append(badCID, 0, 0)
+	partialCID := parse(t, generatedCFF(t))
+	partialCID.Tables["CFF "] = badCID
+	if _, err := Register(encoded(t, partialCID), ref); err == nil {
+		t.Fatal("accepted partial CID Top DICT")
 	}
 	f := parse(t, ref)
 	f.Tables["name"] = []byte{0, 0}
@@ -184,6 +220,64 @@ func TestRegisterRejectsUnsupportedOutputAndMalformedTables(t *testing.T) {
 	}
 	if len(standardStrings) != 391 || standardStrings[0] != ".notdef" || standardStrings[390] != "Semibold" {
 		t.Fatal("CFF standard string data")
+	}
+}
+
+func TestRegisterLargeCIDKeyedCFF(t *testing.T) {
+	emptyCS, err := cffconv.Encode(nil, 600, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var path geometry.Path
+	path.MoveTo(20, 0)
+	path.CubeTo(100, 700, 400, 700, 500, 0)
+	path.Close()
+	drawnCS, err := cffconv.Encode(path, 600, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, count := range []int{65378, 65535} {
+		f := parse(t, fixture(t, "base.otf"))
+		charstrings := make([][]byte, count)
+		for i := range charstrings {
+			charstrings[i] = emptyCS
+		}
+		charstrings[1] = drawnCS
+		charstrings[count-1] = drawnCS
+		f.Tables["CFF "], err = cffconv.Table("HD2Native", charstrings, [4]int16{0, 0, 600, 700}, 1024)
+		if err != nil {
+			t.Fatalf("count=%d: %v", count, err)
+		}
+		f.Tables["maxp"] = []byte{0, 0, 0x50, 0, byte(count >> 8), byte(count)}
+		binary.BigEndian.PutUint16(f.Tables["hhea"][34:], 1)
+		hmtx := make([]byte, 4+2*(count-1))
+		binary.BigEndian.PutUint16(hmtx, 600)
+		f.Tables["hmtx"] = hmtx
+		f.Tables["cmap"] = sfntio.UnicodeCmap(map[rune]uint16{'A': 1, 'B': uint16(count - 1)})
+		source := encoded(t, f)
+		for _, tmpl := range []string{"template-ttf.ttf", "template-cff.otf", "template-cid.otf"} {
+			t.Run(fmt.Sprintf("%d-%s", count, tmpl), func(t *testing.T) {
+				out, err := Register(source, read(t, filepath.Join("testdata", tmpl)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				reg := parse(t, out)
+				hdr, err := parseCFF(reg.Tables["CFF "])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(hdr.top) == 0 || hdr.top[0].op != 0x0c1e {
+					t.Fatalf("ROS is not first Top DICT operator: %v", hdr.top)
+				}
+				parsed, err := font.ParseSFNT(out, 0)
+				if err != nil {
+					t.Fatalf("tdewolff/font ParseSFNT failed: %v", err)
+				}
+				if !parsed.IsCFF || int(parsed.NumGlyphs()) != count {
+					t.Fatalf("parsed IsCFF=%v NumGlyphs=%d want %d", parsed.IsCFF, parsed.NumGlyphs(), count)
+				}
+			})
+		}
 	}
 }
 

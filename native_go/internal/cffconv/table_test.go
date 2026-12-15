@@ -67,7 +67,7 @@ func TestIndexOffsetSizes(t *testing.T) {
 
 func TestTableNameAndStringIndexes(t *testing.T) {
 	empty, _ := Encode(nil, 500, false)
-	for _, count := range []int{1, 2, 300, 64610} {
+	for _, count := range []int{1, 2, 300, 64607} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			glyphs := make([][]byte, count)
 			for i := range glyphs {
@@ -108,6 +108,74 @@ func TestTableNameAndStringIndexes(t *testing.T) {
 	}
 }
 
+func TestTableCIDKeyedGlyphCounts(t *testing.T) {
+	empty, err := Encode(nil, 500, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(t *testing.T, name string, out []byte, count int) {
+		t.Helper()
+		if !bytes.Equal(out[:4], []byte{1, 0, 4, 4}) {
+			t.Fatal("bad CFF1 header")
+		}
+		names, pos := readIndex(t, out, 4)
+		if len(names) != 1 || string(names[0]) != name {
+			t.Fatal("bad Name INDEX")
+		}
+		top, pos := readIndex(t, out, pos)
+		if len(top) != 1 {
+			t.Fatal("bad Top DICT INDEX")
+		}
+		strings, pos := readIndex(t, out, pos)
+		if len(strings) < 2 || len(strings) > 3 || string(strings[0]) != "Adobe" || string(strings[1]) != "Identity" {
+			t.Fatalf("bad CID String INDEX: %q", strings)
+		}
+		global, pos := readIndex(t, out, pos)
+		if len(global) != 0 {
+			t.Fatal("unexpected global subroutines")
+		}
+		// After empty Global Subrs: charset (1 or 5 bytes), FDSelect (8 bytes), CharStrings INDEX.
+		csPos := pos + 1 + 8
+		if count > 1 {
+			csPos = pos + 5 + 8
+		}
+		cs, fdArrayPos := readIndex(t, out, csPos)
+		if len(cs) != count {
+			t.Fatalf("CharStrings count=%d want %d", len(cs), count)
+		}
+		fds, _ := readIndex(t, out, fdArrayPos)
+		if len(fds) != 1 {
+			t.Fatalf("FDArray count=%d want 1", len(fds))
+		}
+	}
+	for _, count := range []int{1, 2, 300} {
+		t.Run(fmt.Sprintf("cid-%d", count), func(t *testing.T) {
+			glyphs := make([][]byte, count)
+			for i := range glyphs {
+				glyphs[i] = empty
+			}
+			out, err := cidTable("SyntheticCID", glyphs, [4]int16{-1, -2, 3, 4}, 2048)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, "SyntheticCID", out, count)
+		})
+	}
+	for _, count := range []int{64608, 64611, 65378, 65535} {
+		t.Run(fmt.Sprintf("table-%d", count), func(t *testing.T) {
+			glyphs := make([][]byte, count)
+			for i := range glyphs {
+				glyphs[i] = empty
+			}
+			out, err := Table("SyntheticCFF", glyphs, [4]int16{-1, -2, 3, 4}, 2048)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, "SyntheticCFF", out, count)
+		})
+	}
+}
+
 func TestTableRejectsInvalidInput(t *testing.T) {
 	valid := [][]byte{{139, 14}}
 	for _, name := range []string{"", "Name With Spaces", "Bad/Name", "Bad[Name", "Bad\x00Name", "Bad\x80Name", string(bytes.Repeat([]byte{'A'}, 128))} {
@@ -115,7 +183,11 @@ func TestTableRejectsInvalidInput(t *testing.T) {
 			t.Fatalf("accepted name %q", name)
 		}
 	}
-	for _, cs := range [][][]byte{nil, {nil}, {{139}}, {make([]byte, 65536)}, make([][]byte, 64611)} {
+	tooMany := make([][]byte, 65536)
+	for i := range tooMany {
+		tooMany[i] = valid[0]
+	}
+	for _, cs := range [][][]byte{nil, {nil}, {{139}}, {make([]byte, 65536)}, tooMany} {
 		if _, err := Table("GoodName", cs, [4]int16{}, 1000); err == nil {
 			t.Fatal("accepted invalid charstrings")
 		}
