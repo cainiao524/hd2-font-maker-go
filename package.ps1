@@ -9,9 +9,12 @@ if (!$SkipBuild) {
     & (Join-Path $PSScriptRoot 'test.ps1') -Go $Go -WinRes $WinRes -UcrtBin $UcrtBin -Jobs $Jobs | Out-Host
 }
 $versionSource = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'native_go/internal/release/version.go')
-$version = [regex]::Match($versionSource, 'const Version = "([0-9]+\.[0-9]+\.[0-9]+)"').Groups[1].Value
+$match = [regex]::Match($versionSource, 'const Version = "(([0-9]+\.[0-9]+\.[0-9]+)(?:-test([1-9][0-9]*))?)"')
+$version = $match.Groups[1].Value
+# Windows uses the fourth numeric component for the test build number.
+$fileVersion = '{0}.{1}' -f $match.Groups[2].Value, [int]$match.Groups[3].Value
 $exe = Get-Item -LiteralPath (Join-Path $PSScriptRoot 'dist/HD2FontMaker.exe')
-if (!$version -or $exe.VersionInfo.FileVersion -ne "$version.0" -or $exe.VersionInfo.ProductVersion -ne $version) {
+if (!$version -or $exe.VersionInfo.FileVersion -ne $fileVersion -or $exe.VersionInfo.ProductVersion -ne $version) {
     throw "Executable version does not match the release source ($version)"
 }
 $metadata = & $Go version -m $exe.FullName

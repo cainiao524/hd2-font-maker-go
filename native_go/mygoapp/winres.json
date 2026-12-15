@@ -8,16 +8,16 @@
     "#1": {
       "0409": {
         "fixed": {
-          "file_version": "2.2.9.0",
-          "product_version": "2.2.9.0"
+          "file_version": "2.2.10.1",
+          "product_version": "2.2.10.1"
         },
         "info": {
           "0409": {
             "FileDescription": "HD2 Font Maker",
-            "FileVersion": "2.2.9.0",
+            "FileVersion": "2.2.10.1",
             "OriginalFilename": "HD2FontMaker.exe",
             "ProductName": "HD2 Font Maker",
-            "ProductVersion": "2.2.9"
+            "ProductVersion": "2.2.10-test1"
           }
         }
       }
