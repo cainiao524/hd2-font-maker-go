@@ -50,8 +50,9 @@ func Axes(data []byte, index int) ([]Axis, error) {
 
 // Register matches fonts.py register_font: template identity names and selected
 // style fields replace the source's registration metadata. All input bytes are
-// immutable. CFF output must be a standalone name-keyed, no-subroutine CFF1 table
-// as emitted by cffconv.Table. Template CFF may be name-keyed or CID-keyed.
+// immutable. CFF output must be a standalone name-keyed or CID-keyed,
+// no-subroutine CFF1 table as emitted by cffconv.Table. Template CFF may be
+// name-keyed or CID-keyed.
 func Register(data, template []byte) ([]byte, error) {
 	f, err := sfntio.Parse(data, 0)
 	if err != nil {

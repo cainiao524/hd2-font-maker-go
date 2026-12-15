@@ -62,6 +62,68 @@ func TestCFFRealGlyphsAreUnchanged(t *testing.T) {
 	}
 }
 
+func TestCIDKeyedCFFBlankGlyphIsRemoved(t *testing.T) {
+	base, err := syntheticFont("CFF Large CID", 400, 1000, []rune{'A'})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := sfntio.Parse(base, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const count = 64608
+	emptyCS := mustCharstring(t, nil)
+	drawnCS := mustCharstring(t, squarePath())
+	charstrings := make([][]byte, count)
+	for i := range charstrings {
+		charstrings[i] = emptyCS
+	}
+	charstrings[1] = drawnCS
+	table, err := cffconv.Table("CFFLargeCID", charstrings, [4]int16{0, 0, 600, 600}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(f.Tables, "glyf")
+	delete(f.Tables, "loca")
+	f.Version = 0x4f54544f
+	f.Tables["CFF "] = table
+	maxp := []byte{0, 0, 0x50, 0, 0, 0}
+	binary.BigEndian.PutUint16(maxp[4:], count)
+	f.Tables["maxp"] = maxp
+	binary.BigEndian.PutUint16(f.Tables["hhea"][34:], 1)
+	hmtx := make([]byte, 4+2*(count-1))
+	binary.BigEndian.PutUint16(hmtx, 600)
+	f.Tables["hmtx"] = hmtx
+	f.Tables["cmap"] = sfntio.UnicodeCmap(map[rune]uint16{'A': 1, ' ': 2, 'B': uint16(count - 1)})
+	raw, err := f.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, removed, err := stripEmptyGlyphs(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) != 1 || removed[0] != 'B' {
+		t.Fatalf("removed = %q, want B", string(removed))
+	}
+	face, err := inventory.InspectFace(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := face.Chars['A']; !ok {
+		t.Fatal("real CID CFF glyph was removed")
+	}
+	if _, ok := face.Chars['B']; ok {
+		t.Fatal("blank CID CFF glyph stayed in cmap")
+	}
+	if _, ok := face.Chars[' ']; !ok {
+		t.Fatal("space was removed")
+	}
+	if !faceDraws(faceFrom(t, raw), 'A') || faceDraws(faceFrom(t, raw), 'B') || !faceDraws(faceFrom(t, raw), ' ') {
+		t.Fatal("faceDraws disagreed on CID CFF glyphs")
+	}
+}
+
 func TestCFF2BlankCharstringIsEmpty(t *testing.T) {
 	blank, err := cffconv.Encode(nil, 0, false)
 	if err != nil {

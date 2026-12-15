@@ -57,21 +57,30 @@ def verify(table):
     assert cff.fontNames == [table["Name"]]
     top = cff[table["Name"]]
     count = len(table["Glyphs"])
-    assert top.charset == [".notdef"] + [f"gid{i}" for i in range(1, count)]
+    if table.get("CID"):
+        assert top.ROS == ("Adobe", "Identity", 0)
+        assert top.CIDCount == count
+        assert top.charset == [".notdef"] + [f"cid{i:05d}" for i in range(1, count)]
+        assert len(top.FDArray) == 1
+        assert not hasattr(top, "Private")
+        private = top.FDArray[0].Private
+    else:
+        assert top.charset == [".notdef"] + [f"gid{i}" for i in range(1, count)]
+        private = top.Private
     assert len(top.CharStrings.charStrings) == count
     assert top.FontBBox == table["BBox"]
     expected_matrix = [1 / table["UPM"], 0, 0, 1 / table["UPM"], 0, 0]
     assert all(math.isclose(a, b, rel_tol=1e-14, abs_tol=1e-18) for a, b in zip(top.FontMatrix, expected_matrix))
     assert top.CharstringType == 2
-    assert top.Private.defaultWidthX == 0
-    assert top.Private.nominalWidthX == 0
+    assert private.defaultWidthX == 0
+    assert private.nominalWidthX == 0
     assert len(cff.GlobalSubrs) == 0
-    assert not hasattr(top.Private, "Subrs")
+    assert not hasattr(private, "Subrs")
     for name, glyph in zip(top.charset, table["Glyphs"]):
         actual = top.CharStrings[name]
         outline = RecordingPen()
         actual.draw(outline)
-        width, expected = reference(glyph, top.Private)
+        width, expected = reference(glyph, private)
         assert actual.width == width == glyph["Advance"], (glyph["Label"], actual.width, width)
         assert outline.value == expected, (glyph["Label"], outline.value, expected)
     return count
