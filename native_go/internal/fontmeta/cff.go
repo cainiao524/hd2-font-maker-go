@@ -263,6 +263,51 @@ func latin1(value string) ([]byte, error) {
 	return out, nil
 }
 
+// CFF1 FDSelect maps every CharString to an existing Font DICT. Check the
+// complete mapping before copying it into the registered font.
+func validateFDSelect(data []byte, glyphs, fonts int) error {
+	if len(data) == 0 || glyphs == 0 {
+		return fmt.Errorf("missing CFF FDSelect data or glyphs")
+	}
+	switch data[0] {
+	case 0:
+		if len(data)-1 < glyphs {
+			return fmt.Errorf("truncated CFF FDSelect format 0")
+		}
+		for gid, fd := range data[1 : 1+glyphs] {
+			if int(fd) >= fonts {
+				return fmt.Errorf("CFF FDSelect glyph %d references missing Font DICT %d", gid, fd)
+			}
+		}
+	case 3:
+		if len(data) < 3 {
+			return fmt.Errorf("truncated CFF FDSelect format 3")
+		}
+		n := int(binary.BigEndian.Uint16(data[1:]))
+		if n == 0 || n > glyphs || len(data) < 5+3*n {
+			return fmt.Errorf("invalid CFF FDSelect range count or truncated ranges")
+		}
+		previous := -1
+		for i := 0; i < n; i++ {
+			entry := data[3+3*i:]
+			first := int(binary.BigEndian.Uint16(entry))
+			if (i == 0 && first != 0) || first <= previous || first >= glyphs {
+				return fmt.Errorf("invalid CFF FDSelect range %d starting at glyph %d", i, first)
+			}
+			if int(entry[2]) >= fonts {
+				return fmt.Errorf("CFF FDSelect range %d references missing Font DICT %d", i, entry[2])
+			}
+			previous = first
+		}
+		if int(binary.BigEndian.Uint16(data[3+3*n:])) != glyphs {
+			return fmt.Errorf("CFF FDSelect sentinel does not match CharStrings count")
+		}
+	default:
+		return fmt.Errorf("unsupported CFF1 FDSelect format %d", data[0])
+	}
+	return nil
+}
+
 func registerCFF(data, template []byte, names []nameRecord) ([]byte, error) {
 	h, err := parseCFF(data)
 	if err != nil {
@@ -280,7 +325,7 @@ func registerCFF(data, template []byte, names []nameRecord) ([]byte, error) {
 	fdSelectEntry := find(h.top, 0x0c25)
 	isCID := hasROS || fdArrayEntry != nil || fdSelectEntry != nil
 	var fds [][]dictEntry
-	var fdArrayOff, fdArrayEnd int
+	var fdArrayOff, fdArrayEnd, fdSelectOff int
 	if !isCID {
 		if private := find(h.top, 18); private != nil {
 			if len(private.args) != 2 {
@@ -321,7 +366,7 @@ func registerCFF(data, template []byte, names []nameRecord) ([]byte, error) {
 		if _, err = integer(h.top[0].args[2]); err != nil {
 			return nil, err
 		}
-		fdSelectOff, err := integer(fdSelectEntry.args[0])
+		fdSelectOff, err = integer(fdSelectEntry.args[0])
 		if err != nil {
 			return nil, err
 		}
@@ -383,8 +428,23 @@ func registerCFF(data, template []byte, names []nameRecord) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err = readIndex(data, csOffset); err != nil {
+	charStrings, csEnd, err := readIndex(data, csOffset)
+	if err != nil {
 		return nil, err
+	}
+	if isCID {
+		// Do not consume adjacent INDEX bytes as part of a truncated mapping.
+		end := len(data)
+		for _, index := range [][2]int{{csOffset, csEnd}, {fdArrayOff, fdArrayEnd}} {
+			if fdSelectOff < index[0] {
+				end = min(end, index[0])
+			} else if fdSelectOff < index[1] {
+				return nil, fmt.Errorf("CFF FDSelect overlaps an INDEX")
+			}
+		}
+		if err := validateFDSelect(data[fdSelectOff:end], len(charStrings), len(fds)); err != nil {
+			return nil, err
+		}
 	}
 	identity := map[uint16][]byte{}
 	fontNames := h.names

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tdewolff/font"
@@ -223,6 +224,35 @@ func TestRegisterRejectsUnsupportedOutputAndMalformedTables(t *testing.T) {
 	}
 }
 
+func TestValidateFDSelect(t *testing.T) {
+	// Four glyphs, two Font DICTs. Bytes after the mapping are allowed.
+	for _, data := range [][]byte{{0, 0, 0, 1, 1, 255}, {3, 0, 2, 0, 0, 0, 0, 2, 1, 0, 4, 255}} {
+		if err := validateFDSelect(data, 4, 2); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < len(data)-1; i++ {
+			if err := validateFDSelect(data[:i], 4, 2); err == nil {
+				t.Errorf("accepted truncated mapping %v", data[:i])
+			}
+		}
+	}
+	for name, data := range map[string][]byte{
+		"unsupported format":  {4, 0, 0, 0, 0},
+		"missing FD format 0": {0, 0, 0, 1, 2},
+		"no ranges":           {3, 0, 0, 0, 4},
+		"missing first glyph": {3, 0, 1, 0, 1, 0, 0, 4},
+		"duplicate range":     {3, 0, 2, 0, 0, 0, 0, 0, 1, 0, 4},
+		"unordered ranges":    {3, 0, 3, 0, 0, 0, 0, 3, 1, 0, 2, 0, 0, 4},
+		"past last glyph":     {3, 0, 2, 0, 0, 0, 0, 4, 1, 0, 4},
+		"missing FD format 3": {3, 0, 2, 0, 0, 0, 0, 2, 2, 0, 4},
+		"wrong sentinel":      {3, 0, 1, 0, 0, 0, 0, 3},
+	} {
+		if err := validateFDSelect(data, 4, 2); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
 func TestRegisterLargeCIDKeyedCFF(t *testing.T) {
 	emptyCS, err := cffconv.Encode(nil, 600, false)
 	if err != nil {
@@ -255,6 +285,23 @@ func TestRegisterLargeCIDKeyedCFF(t *testing.T) {
 		f.Tables["hmtx"] = hmtx
 		f.Tables["cmap"] = sfntio.UnicodeCmap(map[rune]uint16{'A': 1, 'B': uint16(count - 1)})
 		source := encoded(t, f)
+		t.Run(fmt.Sprintf("%d-missing-font-dict", count), func(t *testing.T) {
+			bad := parse(t, source)
+			table := bad.Tables["CFF "]
+			h, err := parseCFF(table)
+			if err != nil {
+				t.Fatal(err)
+			}
+			off, err := integer(find(h.top, 0x0c25).args[0])
+			if err != nil || table[off] != 3 {
+				t.Fatal("expected format 3 FDSelect")
+			}
+			table[off+5] = 1 // The only Font DICT is at index 0.
+			_, err = Register(encoded(t, bad), read(t, filepath.Join("testdata", "template-cid.otf")))
+			if err == nil || !strings.Contains(err.Error(), "FDSelect") {
+				t.Fatalf("expected FDSelect error, got %v", err)
+			}
+		})
 		for _, tmpl := range []string{"template-ttf.ttf", "template-cff.otf", "template-cid.otf"} {
 			t.Run(fmt.Sprintf("%d-%s", count, tmpl), func(t *testing.T) {
 				out, err := Register(source, read(t, filepath.Join("testdata", tmpl)))
