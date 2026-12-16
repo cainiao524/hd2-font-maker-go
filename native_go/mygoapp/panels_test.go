@@ -4,6 +4,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -185,5 +186,45 @@ func savePanelShot(t *testing.T, tt *ui.Tester, name string) {
 	defer f.Close()
 	if err := png.Encode(f, tt.Image()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFontIssuesFollowTheBuild(t *testing.T) {
+	a := readyApp(t, &recordingBackend{requests: make(chan BuildRequest, 1)})
+	a.settings.Locale = "en"
+	a.settings.Languages = []string{"sc", "ru"}
+	a.settings.ProcessOutlines = true
+	a.importedFonts = []FontInfo{{Path: "a.ttf", Issues: []FontIssue{
+		{Code: "misplaced", Chars: "Äö", Count: 2},
+		{Code: "uneven", Group: "ru", Chars: "НП", Count: 2},
+		{Code: "missing", Group: "ru", Chars: "Ж", Count: 7},
+		{Code: "missing", Group: "ko", Chars: "가", Count: 2350},
+		{Code: "reversed", Chars: "HE", Count: 2},
+		{Code: "resized"}, {Code: "full", Count: 63449},
+	}}}
+	tt := ui.NewTester(a.view, 1200, 3200)
+	for _, want := range []string{"such as Ä ö", "Russian: some letters", "lacks 7 common characters", "scaled down", "63449 glyphs"} {
+		if !strings.Contains(strings.Join(tt.Texts(), "\n"), want) {
+			t.Errorf("no advice with %q", want)
+		}
+	}
+	count := func() int { return len(a.fontIssues()) }
+	if count() != 5 {
+		t.Errorf("advice = %q, want nothing on Korean or reversed outlines", a.fontIssues())
+	}
+	a.settings.ProcessOutlines = false
+	if count() != 6 {
+		t.Error("reversed outlines matter when they are not processed")
+	}
+	a.importedFonts = append(a.importedFonts, FontInfo{Path: "b.ttf"})
+	if count() != 5 {
+		t.Error("another imported font may have the missing characters")
+	}
+	for code := range catalogs {
+		for _, key := range []string{"missing", "misplaced", "uneven", "reversed", "resized", "full"} {
+			if catalogs[code]["issue."+key] == "" {
+				t.Errorf("%s has no text for %s", code, key)
+			}
+		}
 	}
 }

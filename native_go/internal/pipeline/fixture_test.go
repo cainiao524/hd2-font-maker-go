@@ -15,6 +15,7 @@ import (
 
 	"hd2font/native/internal/archiveio"
 	"hd2font/native/internal/atlas"
+	"hd2font/native/internal/fontcore"
 	"hd2font/native/internal/geometry"
 	"hd2font/native/internal/inventory"
 	"hd2font/native/internal/sfntio"
@@ -293,6 +294,10 @@ func (f *fakeOps) Merge(ctx context.Context, data []byte, fallbacks [][]byte) ([
 		chars = append(chars, cp)
 	}
 	return syntheticFont("Synthetic merged", int(faces[0].Weight), faces[0].UPM, chars)
+}
+func (f *fakeOps) Check([]byte, int) ([]fontcore.Issue, error) { return nil, nil }
+func (f *fakeOps) FitToGame(_ context.Context, data, _ []byte) ([]byte, fontcore.Fit, error) {
+	return data, fontcore.Fit{Letters: 1, Hanzi: 1}, nil
 }
 func (f *fakeOps) Conform(ctx context.Context, data []byte, ttf bool, upm uint16, layout []byte, outlines bool) ([]byte, [3]float32, error) {
 	f.mu.Lock()

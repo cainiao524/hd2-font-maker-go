@@ -36,4 +36,9 @@ Simplified Chinese alone replaces two Chinese atlases; Russian is separate. Trad
 
 Run `.\test.ps1` then `.\package.ps1 -SkipBuild`; the sole release asset is `dist/HD2FontMaker.exe`. For CLI export use `--font <file> --game <folder> --languages sc` with optional `--output <new zip>`. Use `--licenses` for embedded notices. Large fonts and atlases require additional RAM. Only share fonts and mods you may redistribute.
 
-[Build requirements](native_go/SOURCE_BUILD.txt) · [2.2.9 validation (Chinese)](docs/validation/VALIDATION-2.2.9.zh-CN.txt) · [All validation reports](docs/validation/README.md) · [Release history](RELEASE_NOTES.md) · [MIT license](LICENSE). Game patch contents were checked offline; this release has not been tested in every in-game screen or language.
+[Build requirements](native_go/SOURCE_BUILD.txt) · [2.2.10 validation (Chinese)](docs/validation/VALIDATION-2.2.10.zh-CN.txt) · [All validation reports](docs/validation/README.md) · [Release history](RELEASE_NOTES.md) · [MIT license](LICENSE). Game patch contents were checked offline; this release has not been tested in every in-game screen or language.
+
+## Credits
+
+- [Super Font Pack](https://www.nexusmods.com/helldivers2/mods/18851) (formerly CJK Font Fix, by MiniStry0fScience on Nexus Mods): the reference for the everyday character range and atlas density in 2.2.10. None of its files are used here.
+- [@BitterG](https://github.com/BitterG): CFF1 support for very large fonts ([#18](https://github.com/cainiao524/hd2-font-maker-go/pull/18)).

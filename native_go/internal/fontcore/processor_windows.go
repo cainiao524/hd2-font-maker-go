@@ -169,6 +169,32 @@ func (p *Processor) Prepare(ctx context.Context, data []byte, index uint32, axes
 	}
 	return raw, nil
 }
+
+// anyGlyph reports whether match holds for the outline of any glyph.
+func (p *Processor) anyGlyph(f *sfntio.Font, m *metrics, raw []byte, match func(geometry.Path) bool) bool {
+	var face *harfbuzz.Face
+	if !m.ttf {
+		var err error
+		if face, err = p.HB.NewFace(raw, 0); err != nil {
+			return false
+		}
+		defer face.Close()
+	}
+	for id := range m.count {
+		var path geometry.Path
+		var err error
+		if m.ttf {
+			path, err = glyphPath(f, m, uint16(id))
+		} else {
+			path, err = face.Draw(uint32(id), 0)
+		}
+		if err == nil && match(path) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Processor) Style(ctx context.Context, data []byte, weight int, pixelGrid, outlines bool) ([]byte, int, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
@@ -187,6 +213,15 @@ func (p *Processor) Style(ctx context.Context, data []byte, weight int, pixelGri
 	radius := inventory.EmphasisRadius(float64(m.upm), weight, pixelGrid)
 	if radius == 0 {
 		return data, 0, nil
+	}
+	if radius < 0 {
+		own, err := p.measure(data)
+		if err != nil {
+			return nil, 0, err
+		}
+		if own.stroke > 0 && own.stroke < hairline {
+			return data, 0, nil // thinner would only blur
+		}
 	}
 	var fallbacks atomic.Int32
 	result, err := p.transform(ctx, data, transformOptions{ttf: m.ttf, upm: m.upm, radius: float32(radius), pixel: pixelGrid, clean: outlines, fallbacks: &fallbacks})
@@ -256,6 +291,19 @@ func (p *Processor) Conform(ctx context.Context, data []byte, targetTTF bool, ta
 	if err != nil {
 		return nil, metrics, err
 	}
+	m, err := fontMetrics(f)
+	if err != nil {
+		return nil, metrics, err
+	}
+	if p.anyGlyph(f, m, raw, func(path geometry.Path) bool { return onGrid(path, m.upm) }) {
+		raw, err = p.transform(ctx, raw, transformOptions{ttf: m.ttf, upm: m.upm, nudge: true})
+		if err != nil {
+			return nil, metrics, err
+		}
+		if f, err = sfntio.Parse(raw, 0); err != nil {
+			return nil, metrics, err
+		}
+	}
 	if len(layout) > 0 {
 		base, err := sfntio.Parse(layout, 0)
 		if err != nil {
@@ -281,41 +329,125 @@ func (p *Processor) Conform(ctx context.Context, data []byte, targetTTF bool, ta
 	return raw, metrics, err
 }
 
-func simplePath(f *sfntio.Font, m *metrics, id int) (geometry.Path, bool, error) {
-	if !m.ttf {
-		return nil, false, nil
-	}
-	raw := f.Tables["glyf"][m.offsets[id]:m.offsets[id+1]]
-	if len(raw) > 0 && len(raw) < 10 {
-		return nil, true, fmt.Errorf("truncated glyph header")
-	}
-	if len(raw) > 0 && int16(binary.BigEndian.Uint16(raw)) < 0 {
-		return nil, false, nil
-	}
-	path, err := sfntio.DecodeGlyph(raw)
+// Fit describes what FitToGame changed, 1 or 0 meaning nothing.
+type Fit struct{ Letters, Hanzi float64 }
+
+// FitToGame resizes a font that fills its em to the game font it replaces, so
+// that it stays inside the key caps, counters and lines laid out for that font.
+// Letters, digits and half-width punctuation take the height of the game's
+// capitals. Hanzi and kana take the height and position of the game's hanzi
+// and keep their advance. A font of ordinary proportions comes back unchanged.
+func (p *Processor) FitToGame(ctx context.Context, data, original []byte) ([]byte, Fit, error) {
+	none := Fit{1, 1}
+	own, err := p.measure(data)
 	if err != nil {
-		return nil, true, err
+		return nil, none, err
 	}
-	if len(raw) < 10 {
-		return path, true, nil
+	game, err := p.measure(original)
+	if err != nil {
+		return nil, none, err
 	}
-	dx := float32(int(m.bearings[id]) - int(int16(binary.BigEndian.Uint16(raw[2:]))))
-	translate(path, dx)
-	return path, true, nil
+	var letters, cells glyphFit
+	if own.cap > oversizedCap && game.cap > 0 && game.cap < own.cap {
+		letters.ratio = game.cap / own.cap
+	}
+	if own.hasBody {
+		body := gameBody
+		if game.hasBody {
+			body = game.body
+		}
+		cells = fitBody(own.body, body, own.stroke, own.metrics.upm)
+	}
+	if letters == (glyphFit{}) && cells == (glyphFit{}) {
+		return data, none, nil
+	}
+	out, err := p.transform(ctx, data, transformOptions{ttf: own.metrics.ttf, upm: own.metrics.upm, fit: fitGlyphs(own.cmap, own.metrics, letters, cells)})
+	fit := none
+	if letters.ratio > 0 {
+		fit.Letters = letters.ratio
+	}
+	if cells.ratio > 0 {
+		fit.Hanzi = cells.ratio
+	}
+	return out, fit, err
 }
-func translate(path geometry.Path, dx float32) {
-	for i := range path {
-		n := 0
-		switch path[i].Verb {
-		case geometry.Move, geometry.Line:
-			n = 1
-		case geometry.Quad:
-			n = 2
-		case geometry.Cubic:
-			n = 3
+
+type proportions struct {
+	metrics *metrics
+	cmap    map[rune]uint16
+	cap     float64    // height of H over the baseline in ems, 0 without an H
+	body    [2]float64 // average bottom and top of hanzi in ems
+	hasBody bool
+	stroke  float64 // hanzi stroke width in ems, 0 when unknown
+}
+
+func (p *Processor) measure(data []byte) (*proportions, error) {
+	f, err := sfntio.Parse(data, 0)
+	if err != nil {
+		return nil, err
+	}
+	m, err := fontMetrics(f)
+	if err != nil {
+		return nil, err
+	}
+	face, err := inventory.InspectFace(data)
+	if err != nil {
+		return nil, err
+	}
+	hb, err := p.HB.NewFace(data, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer hb.Close()
+	out := &proportions{metrics: m, cmap: face.Cmap}
+	draw := func(cp rune) (geometry.Path, error) {
+		gid, ok := face.Cmap[cp]
+		if !ok {
+			return nil, nil
 		}
-		for j := 0; j < n; j++ {
-			path[i].Points[2*j] += dx
+		return hb.Draw(uint32(gid), 0)
+	}
+	ink := func(cp rune) ([4]float64, bool, error) {
+		path, err := draw(cp)
+		if err != nil {
+			return [4]float64{}, false, err
+		}
+		box, ok := pathBox(path)
+		return box, ok, nil
+	}
+	upm := float64(m.upm)
+	if box, ok, err := ink('H'); err != nil {
+		return nil, err
+	} else if ok {
+		out.cap = box[3] / upm
+	}
+	drawn, wanted := 0, 0
+	for _, cp := range bodySample {
+		wanted++
+		box, ok, err := ink(cp)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			drawn++
+			out.body[0] += box[1] / upm
+			out.body[1] += box[3] / upm
 		}
 	}
+	var area, length float64
+	for _, cp := range strokeSample {
+		path, err := draw(cp)
+		if err != nil {
+			return nil, err
+		}
+		area, length = area+geometry.AbsArea(path), length+perimeter(path)
+	}
+	if length > 0 {
+		out.stroke = 2 * area / length / upm
+	}
+	if out.hasBody = drawn*2 >= wanted; out.hasBody {
+		out.body[0] /= float64(drawn)
+		out.body[1] /= float64(drawn)
+	}
+	return out, nil
 }

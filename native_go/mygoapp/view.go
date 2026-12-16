@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -493,6 +494,40 @@ func (a *application) notes(c *ui.Context) {
 		}
 		muted(c, a.t("preview.ready"), 12).Grow(1).MinWidth(0)
 	})
+	if issues := a.fontIssues(); len(issues) > 0 {
+		ui.Column(c.Key("font-issues")).Gap(6).Children(func() {
+			for _, text := range issues {
+				ui.Row(c).Gap(8).MinWidth(0).Children(func() {
+					ui.Box(c).Size(7, 7).Shrink(0).Background(cWarnLine).Margin(6, 0, 0, 0)
+					ui.Text(c, text).FontSize(12).TextColor(cWarn).MinWidth(0)
+				})
+			}
+		})
+	}
+}
+
+// fontIssues is the advice on the base font that matters for this build.
+func (a *application) fontIssues() []string {
+	if len(a.importedFonts) == 0 {
+		return nil
+	}
+	var out []string
+	for _, issue := range a.importedFonts[0].Issues {
+		switch {
+		case issue.Group != "" && !slices.Contains(a.settings.Languages, issue.Group):
+			continue
+		case issue.Code == "missing" && len(a.importedFonts) > 1:
+			continue // another imported file may have them
+		case issue.Code == "reversed" && a.settings.ProcessOutlines:
+			continue // processing turns them around
+		}
+		language := ""
+		if issue.Group != "" {
+			language = a.t("group." + issue.Group)
+		}
+		out = append(out, strings.NewReplacer("{language}", language, "{chars}", strings.Join(strings.Split(issue.Chars, ""), " "), "{count}", strconv.Itoa(issue.Count)).Replace(a.t("issue."+issue.Code)))
+	}
+	return out
 }
 
 // missing lists the section titles of the steps generation still needs.

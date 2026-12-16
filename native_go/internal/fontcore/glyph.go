@@ -55,3 +55,42 @@ func readGlyph(f *sfntio.Font, source *font.SFNT, id uint16) (geometry.Path, err
 	}
 	return p, nil
 }
+
+func simplePath(f *sfntio.Font, m *metrics, id int) (geometry.Path, bool, error) {
+	if !m.ttf {
+		return nil, false, nil
+	}
+	raw := f.Tables["glyf"][m.offsets[id]:m.offsets[id+1]]
+	if len(raw) > 0 && len(raw) < 10 {
+		return nil, true, fmt.Errorf("truncated glyph header")
+	}
+	if len(raw) > 0 && int16(binary.BigEndian.Uint16(raw)) < 0 {
+		return nil, false, nil
+	}
+	path, err := sfntio.DecodeGlyph(raw)
+	if err != nil {
+		return nil, true, err
+	}
+	if len(raw) < 10 {
+		return path, true, nil
+	}
+	dx := float32(int(m.bearings[id]) - int(int16(binary.BigEndian.Uint16(raw[2:]))))
+	translate(path, dx)
+	return path, true, nil
+}
+func translate(path geometry.Path, dx float32) {
+	for i := range path {
+		n := 0
+		switch path[i].Verb {
+		case geometry.Move, geometry.Line:
+			n = 1
+		case geometry.Quad:
+			n = 2
+		case geometry.Cubic:
+			n = 3
+		}
+		for j := 0; j < n; j++ {
+			path[i].Points[2*j] += dx
+		}
+	}
+}

@@ -32,4 +32,9 @@
 
 簡体字のみなら簡体字用のアトラス 2 枚だけを変更します。繁体字・日本語・韓国語では共通の欧文アトラス 3 枚も対象です。欧文の 3 スロットをすべてオリジナルに設定すれば除外できます。ロシア語は別グループです。大きなフォントではメモリ使用量が増えます。
 
-ソースからは `.\test.ps1`、続いて `.\package.ps1 -SkipBuild` を実行します。配布対象は `dist/HD2FontMaker.exe` のみです。`--licenses` でライセンスを表示できます。[ビルド手順](native_go/SOURCE_BUILD.txt) · [アトラス対応表](docs/LANGUAGE-ATLASES.zh-CN.txt) · [検証記録](docs/validation/VALIDATION-2.2.9.zh-CN.txt) · [検証記録一覧](docs/validation/README.md) · [変更履歴](RELEASE_NOTES.md) · [MIT](LICENSE)。本版の全言語・全画面でのゲーム内表示は未検証です。
+ソースからは `.\test.ps1`、続いて `.\package.ps1 -SkipBuild` を実行します。配布対象は `dist/HD2FontMaker.exe` のみです。`--licenses` でライセンスを表示できます。[ビルド手順](native_go/SOURCE_BUILD.txt) · [アトラス対応表](docs/LANGUAGE-ATLASES.zh-CN.txt) · [検証記録](docs/validation/VALIDATION-2.2.10.zh-CN.txt) · [検証記録一覧](docs/validation/README.md) · [変更履歴](RELEASE_NOTES.md) · [MIT](LICENSE)。本版の全言語・全画面でのゲーム内表示は未検証です。
+
+## 謝辞
+
+- [Super Font Pack](https://www.nexusmods.com/helldivers2/mods/18851)（旧称 CJK Font Fix、作者 MiniStry0fScience、Nexus Mods）：2.2.10 の常用文字の範囲とアトラスの配置密度の参考にしました。ファイルは使用していません。
+- [@BitterG](https://github.com/BitterG)：大規模フォントの CFF1 対応（[#18](https://github.com/cainiao524/hd2-font-maker-go/pull/18)）。

@@ -19,7 +19,7 @@ func TestGrowHeightWidensOnlyPastTheLimit(t *testing.T) {
 		}
 		return sheet(width, height), nil
 	}
-	result, err := growHeight(run, 2048, 2304)
+	result, err := growHeight(run, 2048, 2304, MaxSheetPixels)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestGrowHeightStopsAtTheTextureBudget(t *testing.T) {
 		sizes = append(sizes, [2]int{width, height})
 		return nil, errors.New("Error: Could not fit 9000 out of 16201 glyphs into the atlas.")
 	}
-	_, err := growHeight(run, 2048, 2304)
+	_, err := growHeight(run, 2048, 2304, MaxSheetPixels)
 	if !errors.Is(err, ErrOverBudget) {
 		t.Fatalf("err = %v, want ErrOverBudget", err)
 	}
@@ -50,5 +50,25 @@ func TestGrowHeightStopsAtTheTextureBudget(t *testing.T) {
 		if size[0]*size[1] > MaxSheetPixels {
 			t.Fatalf("asked for %v, past the texture budget", size)
 		}
+	}
+}
+
+func TestCanvasStartsWhereTheGlyphsFit(t *testing.T) {
+	for _, c := range []struct{ width, height, count int }{{2048, 2304, 13000}, {1024, 256, 10400}, {512, 256, 4200}, {512, 256, 250}} {
+		w, h := canvas(c.width, c.height, c.count)
+		if w%c.width != 0 || h < c.height || h > maxSheetSide || w*h < c.count*looseGlyphPixels {
+			t.Errorf("%+v starts at %dx%d", c, w, h)
+		}
+	}
+}
+
+func TestHopelessSheetIsNotGenerated(t *testing.T) {
+	run := func(int, int) (*Result, error) {
+		t.Error("the generator was called")
+		return nil, errors.New("unused")
+	}
+	_, err := fitSheet(run, Options{Width: 512, Height: 256, MaxHeight: 14848, Keys: make([]rune, 10400)})
+	if !errors.Is(err, ErrOverBudget) {
+		t.Fatalf("err = %v, want ErrOverBudget", err)
 	}
 }

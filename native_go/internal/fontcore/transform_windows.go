@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"sync/atomic"
 
 	"hd2font/native/internal/cffconv"
@@ -25,6 +26,10 @@ type transformOptions struct {
 	radius                 float32
 	pixel, simplify, clean bool
 	fractional             bool
+	// fit resizes glyphs one by one; a zero entry leaves its glyph alone.
+	fit []glyphFit
+	// nudge moves glyphs off the grid on which the game draws them inverted.
+	nudge bool
 	// fallbacks counts glyphs whose erosion was rejected. Nil for expansion.
 	fallbacks *atomic.Int32
 }
@@ -95,7 +100,7 @@ func (p *Processor) transform(ctx context.Context, data []byte, o transformOptio
 			return nil, err
 		}
 	}
-	if m.ttf && o.ttf && o.radius == 0 && !o.simplify && !o.clean {
+	if m.ttf && o.ttf && o.radius == 0 && !o.simplify && !o.clean && o.fit == nil && !o.nudge {
 		rawGlyphs := make([][]byte, m.count)
 		for id := range rawGlyphs {
 			rawGlyphs[id] = f.Tables["glyf"][m.offsets[id]:m.offsets[id+1]]
@@ -166,6 +171,19 @@ func (p *Processor) transform(ctx context.Context, data []byte, o transformOptio
 				}
 			}
 		}
+		resized := false
+		if o.fit != nil && o.fit[id] != (glyphFit{}) {
+			fit := o.fit[id]
+			path, resized = fit.path(path, advances[id]), true
+			if fit.expand > 0 {
+				// A glyph that cannot be offset is only a little thinner.
+				if next, procErr := p.Geometry.Process(path, geometry.Options{Radius: float32(fit.expand), Clockwise: m.ttf}); procErr == nil {
+					path = next
+				}
+			}
+			bearings[id] = int16(math.Round(fit.x(float64(bearings[id]), advances[id])))
+			advances[id] = fit.advance(advances[id])
+		}
 		before := path
 		applied := false
 		if o.radius < 0 {
@@ -202,7 +220,10 @@ func (p *Processor) transform(ctx context.Context, data []byte, o transformOptio
 				applied = o.radius > 0
 			}
 		}
-		changed := applied || (o.simplify && !geometry.EqualContours(before, path))
+		changed := applied || resized || (o.simplify && !geometry.EqualContours(before, path))
+		if o.nudge && onGrid(path, o.upm) {
+			path, changed = nudge(path, o.upm), true
+		}
 		if !changed {
 			path = before
 		}

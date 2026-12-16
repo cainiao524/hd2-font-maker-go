@@ -5,40 +5,37 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"slices"
 	"sort"
 )
 
 // SlotReport counts what PlaceInOriginalSlots did with each original key.
 type SlotReport struct {
-	// Placed glyphs were drawn into their original slot. Trimmed is the part of
-	// those that were larger than the slot and lost distance-field margin.
+	// Placed glyphs were drawn, in their original slot or below it. Trimmed is
+	// the part of those that lost some empty distance-field margin.
 	Placed  int `json:"placed"`
 	Trimmed int `json:"trimmed"`
-	// Kept keys keep the game's original row and pixels: no new glyph drew
-	// them, or the new glyph's ink is too large for the slot. TooLarge lists
-	// the second kind, largest first.
-	Kept     int          `json:"kept"`
-	TooLarge []CropSample `json:"too_large,omitempty"`
+	// Moved glyphs did not fit their original slot and are drawn in rows added
+	// under the original sheet.
+	Moved int `json:"moved,omitempty"`
+	// Kept keys keep the game's original row and pixels: no new glyph drew them.
+	Kept int `json:"kept"`
 }
 
-// CropSample is how many pixels one glyph's ink exceeds its original slot.
-type CropSample struct {
-	Character string  `json:"character"`
-	Width     float64 `json:"width"`
-	Height    float64 `json:"height"`
-}
+// maxTrim is how many pixels of width or height a glyph may lose to fit its
+// slot. Generated glyphs carry PixelRange/2 of empty distance field on every
+// side, so this never reaches the ink and leaves room for antialiasing.
+const maxTrim = 5
 
-// inkTolerance is how many pixels of ink a glyph may lose to fit its slot.
-const inkTolerance = 2
-
-// PlaceInOriginalSlots redraws a sheet without changing its layout: the same
-// size, the same keys in the same order, and every glyph in the rectangle the
-// original table gives that key. The shipping slots are tight around the ink,
-// while generated glyphs carry PixelRange/2 of distance field on every side,
-// so a larger glyph is trimmed evenly from both sides: the margin goes first.
-// A glyph whose ink is more than inkTolerance larger than its slot, a key no
-// new glyph draws, and a slot that is empty while the new glyph has ink all
-// keep the original row and pixels. Header and kerning stay byte-identical.
+// PlaceInOriginalSlots redraws a sheet in its shipping layout: the same width,
+// the same keys in the same order, and every glyph that fits in the rectangle
+// the original table gives that key. The shipping slots are tight around the
+// ink, so a slightly larger glyph loses empty margin evenly from both sides. A
+// glyph that would lose more is drawn in rows added under the original sheet,
+// which then grows taller; a font with wide letters is therefore applied to
+// every key instead of being mixed with the game's letters. Keys no new glyph
+// draws keep the original row and pixels. Kerning stays byte-identical, and the
+// header changes only in the sheet height and its copy of the default glyph.
 func PlaceInOriginalSlots(table []byte, original *image.NRGBA, generated *image.NRGBA, glyphs map[rune]Glyph) ([]byte, *image.NRGBA, SlotReport, error) {
 	var report SlotReport
 	keys, err := GlyphKeys(table)
@@ -52,6 +49,12 @@ func PlaceInOriginalSlots(table []byte, original *image.NRGBA, generated *image.
 	sheet := image.NewNRGBA(original.Rect)
 	copy(sheet.Pix, original.Pix)
 	base := GlyphHeaderSize + 4*len(keys)
+	type overflow struct {
+		off int
+		m   [7]float64
+		src image.Rectangle
+	}
+	var moved []overflow
 	for i, cp := range keys {
 		off := base + 28*i
 		if cp > math.MaxInt32 {
@@ -74,18 +77,17 @@ func PlaceInOriginalSlots(table []byte, original *image.NRGBA, generated *image.
 			continue
 		}
 		slot := pixelBox(readFloat(table, off), readFloat(table, off+4), readFloat(table, off+8), readFloat(table, off+12))
-		if slot.Empty() {
-			report.Kept++
-			continue
-		}
-		inkW, inkH := m[2]-PixelRange-float64(slot.Dx()), m[3]-PixelRange-float64(slot.Dy())
-		if inkW > inkTolerance || inkH > inkTolerance {
-			report.Kept++
-			report.TooLarge = append(report.TooLarge, CropSample{fmt.Sprintf("U+%04X", cp), max(inkW, 0), max(inkH, 0)})
-			continue
-		}
 		src := pixelBox(m[0], m[1], m[2], m[3])
 		fx, fy := m[0]-float64(src.Min.X), m[1]-float64(src.Min.Y)
+		if m[2]-float64(slot.Dx()) > maxTrim || m[3]-float64(slot.Dy()) > maxTrim {
+			if !slot.Empty() {
+				clearBox(sheet, slot)
+			}
+			moved = append(moved, overflow{off, m, src})
+			report.Moved++
+			report.Placed++
+			continue
+		}
 		// Whole pixels trimmed from the left and top; the rest falls off the
 		// right and bottom, so the glyph stays centred in its slot.
 		cutX := max(0, int(math.Floor((m[2]+fx-float64(slot.Dx()))/2)))
@@ -98,13 +100,103 @@ func PlaceInOriginalSlots(table []byte, original *image.NRGBA, generated *image.
 		from := image.Rect(src.Min.X+cutX, src.Min.Y+cutY, src.Min.X+cutX+slot.Dx(), src.Min.Y+cutY+slot.Dy())
 		clearBox(sheet, slot)
 		copyBox(sheet, slot.Min, generated, from.Intersect(src))
+		greyEdge(sheet, image.Rectangle{Min: slot.Min, Max: slot.Min.Add(from.Intersect(src).Size())})
 		putMetrics(out, off, [7]float64{float64(slot.Min.X) + fx, float64(slot.Min.Y) + fy, w, h, m[4] + float64(cutX), m[5] + float64(cutY), m[6]})
 		report.Placed++
 	}
-	sort.Slice(report.TooLarge, func(i, j int) bool {
-		return max(report.TooLarge[i].Width, report.TooLarge[i].Height) > max(report.TooLarge[j].Width, report.TooLarge[j].Height)
-	})
-	return out, sheet, report, nil
+	if len(moved) == 0 {
+		followDefaultGlyph(table, out)
+		return out, sheet, report, nil
+	}
+	// Tallest first, left to right: simple rows waste little with one font.
+	sort.SliceStable(moved, func(i, j int) bool { return moved[i].src.Dy() > moved[j].src.Dy() })
+	width, height := sheet.Rect.Dx(), sheet.Rect.Dy()
+	at := make([]image.Point, len(moved))
+	x, y, row := OuterPadding, height+GlyphPadding, 0
+	for i, g := range moved {
+		if g.src.Dx()+2*OuterPadding > width {
+			return nil, nil, report, fmt.Errorf("a %d px wide glyph does not fit the %d px sheet", g.src.Dx(), width)
+		}
+		if x+g.src.Dx()+OuterPadding > width {
+			x, y, row = OuterPadding, y+row+GlyphPadding, 0
+		}
+		at[i] = image.Pt(x, y)
+		x += g.src.Dx() + GlyphPadding
+		row = max(row, g.src.Dy())
+	}
+	height = (y + row + OuterPadding + 63) &^ 63
+	if height > maxSheetSide || width*height > MaxSheetPixels {
+		return nil, nil, report, ErrOverBudget
+	}
+	grown := image.NewNRGBA(image.Rect(0, 0, width, height))
+	copy(grown.Pix, sheet.Pix)
+	for i, g := range moved {
+		copyBox(grown, at[i], generated, g.src)
+		greyEdge(grown, image.Rectangle{Min: at[i], Max: at[i].Add(g.src.Size())})
+		m := g.m
+		m[0], m[1] = float64(at[i].X)+m[0]-float64(g.src.Min.X), float64(at[i].Y)+m[1]-float64(g.src.Min.Y)
+		putMetrics(out, g.off, m)
+	}
+	putFloat(out, 24, 1/float64(height))
+	followDefaultGlyph(table, out)
+	return out, grown, report, nil
+}
+
+// followDefaultGlyph keeps the header's missing-character glyph, a copy of one
+// key's row, pointing at that key's new drawing. Left alone it would cut a
+// piece of whatever the new sheet has at the old place.
+func followDefaultGlyph(table, out []byte) {
+	const at, size = 40, 28
+	if readFloat(table, at+8) <= 0 {
+		return // draws nothing
+	}
+	keys, err := GlyphKeys(table)
+	if err != nil {
+		return
+	}
+	redrawn, err := GlyphKeys(out)
+	if err != nil {
+		return
+	}
+	base := GlyphHeaderSize + 4*len(keys)
+	for i, cp := range keys {
+		off := base + size*i
+		if !bytes.Equal(table[off:off+16], table[at:at+16]) {
+			continue
+		}
+		if j := slices.Index(redrawn, cp); j >= 0 {
+			off = GlyphHeaderSize + 4*len(redrawn) + size*j
+			copy(out[at:at+size], out[off:off+size])
+			return
+		}
+	}
+}
+
+// Distance-field values of a point 1 and 2 px outside an outline.
+const (
+	onePixelOut = 96
+	twoPixelOut = 64
+)
+
+// greyEdge makes the colour channels of a glyph's surroundings agree. Away
+// from the outline a multi-channel field holds values such as (0,0,255), whose
+// median is right on its own; next to a neighbouring slot's (255,0,0) the
+// game's texture filter blends the two into a false line. The alpha channel has
+// the true distance.
+func greyEdge(img *image.NRGBA, box image.Rectangle) {
+	box = box.Intersect(img.Rect)
+	for y := box.Min.Y; y < box.Max.Y; y++ {
+		for x := box.Min.X; x < box.Max.X; x++ {
+			limit := uint8(twoPixelOut)
+			if x == box.Min.X || y == box.Min.Y || x == box.Max.X-1 || y == box.Max.Y-1 {
+				limit = onePixelOut
+			}
+			p := img.Pix[img.PixOffset(x, y):]
+			if a := p[3]; a <= limit {
+				p[0], p[1], p[2] = a, a, a
+			}
+		}
+	}
 }
 
 // pixelBox is the whole-pixel rectangle covering a glyph's atlas bounds.

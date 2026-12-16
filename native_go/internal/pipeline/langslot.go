@@ -274,6 +274,11 @@ func (s *buildState) overrideSlot(archive string, original *inventory.Face, plan
 	if err != nil {
 		return err
 	}
+	fit, err := s.fitToGame(s.ctx, styled, original)
+	if err != nil {
+		return err
+	}
+	styled = fit.face
 	var family []*inventory.Face
 	for _, other := range sources {
 		family = append(family, other.face)
@@ -300,7 +305,8 @@ func (s *buildState) overrideSlot(archive string, original *inventory.Face, plan
 		return err
 	}
 	ttf := original.Format == "ttf"
-	converted, metrics, err := s.ops.Conform(s.ctx, merged, ttf, original.UPM, styled.Data, s.options.ProcessOutlines)
+	lines, _ := lineLayout(styled, original)
+	converted, metrics, err := s.ops.Conform(s.ctx, merged, ttf, original.UPM, lines, s.options.ProcessOutlines)
 	if err != nil {
 		return err
 	}

@@ -40,7 +40,7 @@
 | 只选俄语 | 俄文 2 张 |
 | 只选西文 | 西文 3 张；九种西文界面共用 |
 
-若繁中、日语或韩语包要保留西文，在「应用到 → 英语／西文共用 → 字重槽位」把三个西文槽都设为「保持原版」。西文按原版布局重绘，这一游戏版本的三张图集均为 1024×256。简中字体用于繁中时不会转码：字体提供已有字形，其余可从原版字体补齐。同一 ZIP 不能给共用一张贴图的西文界面分别替换贴图。[语言、原版字体、图集 ID 与 UI 用例](docs/LANGUAGE-ATLASES.zh-CN.txt)
+若繁中、日语或韩语包要保留西文，在「应用到 → 英语／西文共用 → 字重槽位」把三个西文槽都设为「保持原版」。西文保留原版字位和 1024 宽度重绘；所选字体的字母放不进原版字格时，移到下方加高的行。简中字体用于繁中时不会转码：字体提供已有字形，其余可从原版字体补齐。同一 ZIP 不能给共用一张贴图的西文界面分别替换贴图。[语言、原版字体、图集 ID 与 UI 用例](docs/LANGUAGE-ATLASES.zh-CN.txt)
 
 ## 源码与验证
 
@@ -51,4 +51,9 @@
 
 本机命令行也可使用 `HD2FontMaker.exe --font <字体> --game <游戏目录> --languages sc`；可选 `--output <新 ZIP>`。仅传 `--font` 会打开预览界面。`--licenses` 输出内置许可。请只分发你有权分享的字体或 Mod。
 
-[构建说明](native_go/SOURCE_BUILD.txt) · [2.2.9 验证记录](docs/validation/VALIDATION-2.2.9.zh-CN.txt) · [全部验证记录](docs/validation/README.md) · [历史发布说明](RELEASE_NOTES.md) · [MIT 许可](LICENSE)。使用者的游戏内 A/B 已确认标题不会自行加粗；本版的补丁已离线回读，未做逐语言游戏内验收。
+[构建说明](native_go/SOURCE_BUILD.txt) · [2.2.10 验证记录](docs/validation/VALIDATION-2.2.10.zh-CN.txt) · [全部验证记录](docs/validation/README.md) · [历史发布说明](RELEASE_NOTES.md) · [MIT 许可](LICENSE)。使用者的游戏内 A/B 已确认标题不会自行加粗；本版的补丁已离线回读，未做逐语言游戏内验收。
+
+## 致谢
+
+- [Super Font Pack](https://www.nexusmods.com/helldivers2/mods/18851)（原名 CJK Font Fix，作者 MiniStry0fScience，Nexus Mods）：2.2.10 的常用字范围和图集排列密度以它作对照。本项目未使用其文件。
+- [@BitterG](https://github.com/BitterG)：大字库 CFF1 支持（[#18](https://github.com/cainiao524/hd2-font-maker-go/pull/18)）。
