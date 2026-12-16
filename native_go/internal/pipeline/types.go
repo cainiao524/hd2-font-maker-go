@@ -6,6 +6,7 @@ import (
 	"runtime"
 
 	"hd2font/native/internal/atlas"
+	"hd2font/native/internal/fontcore"
 	"hd2font/native/internal/inventory"
 )
 
@@ -64,6 +65,10 @@ type Options struct {
 	// '?'. The original Latin slots keep their positions and the sheet keeps
 	// its width; it only grows taller. Russian is never changed. Default off.
 	LatinChinese bool
+	// FillLanguages are the CJK sheets that also get everyday characters of
+	// the other languages, for player names and mod texts. Nil means
+	// DefaultFillLanguages; an empty list means none.
+	FillLanguages []string
 	// StripEmptyGlyphs drops cmap entries whose glyph has no outline so the
 	// game can fall through to the next font. Default is on.
 	StripEmptyGlyphs bool
@@ -158,6 +163,12 @@ type StyleReport struct {
 	OriginalSHA256     string             `json:"original_sha256"`
 	Group              string             `json:"group"`
 	SyntheticFallbacks int                `json:"synthetic_fallbacks,omitempty"`
+	// LetterScale and HanziScale are the sizes an oversized font was drawn at
+	// to match the game font, left out when it kept its own.
+	LetterScale float64 `json:"letter_scale,omitempty"`
+	HanziScale  float64 `json:"hanzi_scale,omitempty"`
+	// KeptStroke says a reduction was skipped: the strokes are hairlines already.
+	KeptStroke bool `json:"kept_stroke,omitempty"`
 }
 
 type ResourceReport struct {
@@ -215,31 +226,33 @@ type FileReport struct {
 }
 
 type Report struct {
-	Tool                       string                `json:"tool"`
-	Version                    string                `json:"version"`
-	EngineProfile              string                `json:"engine_profile"`
-	CreatedAt                  string                `json:"created_at"`
-	Name                       string                `json:"name"`
-	Selections                 []SelectionReport     `json:"selections"`
-	Coverage                   []inventory.Coverage  `json:"coverage"`
-	Resources                  []ResourceReport      `json:"resources"`
-	Atlases                    []AtlasReport         `json:"atlases"`
-	FullReplacement            bool                  `json:"full_replacement"`
-	KeepRuntimeFonts           bool                  `json:"keep_runtime_fonts"`
-	RuntimeSlots               []RuntimeReport       `json:"runtime_slots"`
-	NoesisFamilyStylePreserved bool                  `json:"noesis_family_style_preserved"`
-	StyleAdaptation            []StyleReport         `json:"style_adaptation"`
-	FontReadback               []FontVerification    `json:"font_readback"`
-	LosslessCompression        map[string]any        `json:"lossless_compression"`
-	Performance                map[string]any        `json:"performance"`
-	Files                      map[string]FileReport `json:"files"`
-	RuntimeVerified            bool                  `json:"runtime_verified"`
-	Installed                  bool                  `json:"installed"`
-	OfflineReadbackVerified    bool                  `json:"offline_readback_verified"`
-	Note                       string                `json:"note"`
-	Output                     string                `json:"output,omitempty"`
-	ZIPSHA256                  string                `json:"zip_sha256,omitempty"`
-	ZIPBytes                   int64                 `json:"zip_bytes,omitempty"`
+	Tool          string            `json:"tool"`
+	Version       string            `json:"version"`
+	EngineProfile string            `json:"engine_profile"`
+	CreatedAt     string            `json:"created_at"`
+	Name          string            `json:"name"`
+	Selections    []SelectionReport `json:"selections"`
+	// FontIssues lists, per imported file, what the user should know about it.
+	FontIssues                 map[string][]fontcore.Issue `json:"font_issues,omitempty"`
+	Coverage                   []inventory.Coverage        `json:"coverage"`
+	Resources                  []ResourceReport            `json:"resources"`
+	Atlases                    []AtlasReport               `json:"atlases"`
+	FullReplacement            bool                        `json:"full_replacement"`
+	KeepRuntimeFonts           bool                        `json:"keep_runtime_fonts"`
+	RuntimeSlots               []RuntimeReport             `json:"runtime_slots"`
+	NoesisFamilyStylePreserved bool                        `json:"noesis_family_style_preserved"`
+	StyleAdaptation            []StyleReport               `json:"style_adaptation"`
+	FontReadback               []FontVerification          `json:"font_readback"`
+	LosslessCompression        map[string]any              `json:"lossless_compression"`
+	Performance                map[string]any              `json:"performance"`
+	Files                      map[string]FileReport       `json:"files"`
+	RuntimeVerified            bool                        `json:"runtime_verified"`
+	Installed                  bool                        `json:"installed"`
+	OfflineReadbackVerified    bool                        `json:"offline_readback_verified"`
+	Note                       string                      `json:"note"`
+	Output                     string                      `json:"output,omitempty"`
+	ZIPSHA256                  string                      `json:"zip_sha256,omitempty"`
+	ZIPBytes                   int64                       `json:"zip_bytes,omitempty"`
 	// FamilyFaces names the source and its family faces when Family was used.
 	FamilyFaces []string        `json:"family_faces,omitempty"`
 	SCTables    []SCTableReport `json:"sc_tables,omitempty"`
@@ -265,6 +278,8 @@ type fontOps interface {
 	Prepare(context.Context, []byte, uint32, map[string]float32, bool) ([]byte, error)
 	PrepareAtlasFallback(context.Context, []byte, bool) ([]byte, error)
 	Style(context.Context, []byte, int, bool, bool) ([]byte, int, error)
+	Check([]byte, int) ([]fontcore.Issue, error)
+	FitToGame(context.Context, []byte, []byte) ([]byte, fontcore.Fit, error)
 	Merge(context.Context, []byte, [][]byte) ([]byte, error)
 	Conform(context.Context, []byte, bool, uint16, []byte, bool) ([]byte, [3]float32, error)
 	Register([]byte, []byte) ([]byte, error)

@@ -5,6 +5,7 @@ package coverage
 
 import (
 	"encoding/binary"
+	"slices"
 	"sort"
 	"unicode/utf8"
 
@@ -66,7 +67,31 @@ func ForLanguage(group string) []rune {
 // Big5Common is Big5 symbols and level-1 hanzi, the Traditional atlas set.
 func Big5Common() []rune { return append([]rune(nil), big5Common...) }
 
+// Everyday is what any CJK interface may have to show, whatever its own
+// language, as players and mods write in all of them: GB2312, the symbols and
+// level-1 hanzi of Big5, the symbols, kana and level-1 kanji of JIS X 0208, the
+// symbols and Hangul of KS X 1001, Latin with accents, and Russian.
+func Everyday() []rune { return append([]rune(nil), everyday...) }
+
+// EverydayHanzi is the most common level of hanzi in each script: Big5, GB2312
+// and JIS X 0208 level 1.
+func EverydayHanzi() []rune { return append([]rune(nil), everydayHanzi...) }
+
+// Kana is hiragana and katakana with the marks used between them.
+func Kana() []rune { return append([]rune(nil), kana...) }
+
+// JISCommonKanji is the 2,965 level-1 kanji of JIS X 0208.
+func JISCommonKanji() []rune { return eucRows(japanese.EUCJP, 0xB0, 0xCF) }
+
+// Hangul is the 2,350 syllables of KS X 1001.
+func Hangul() []rune { return append([]rune(nil), hangul...) }
+
 var (
+	everyday      []rune
+	everydayHanzi []rune
+	kana          []rune
+	hangul        []rune
+
 	tongyong     []rune
 	gbHan        []rune
 	gbSym        []rune
@@ -119,6 +144,32 @@ func init() {
 	big5Common = decodeRepertoire(traditionalchinese.Big5, big5CommonBytes())
 	jisSet = decodeRepertoire(japanese.EUCJP, eucPairs(0xA1, 0xFE))
 	ksSet = decodeRepertoire(korean.EUCKR, eucPairs(0xA1, 0xFE))
+	accented := make([]rune, 0, 0x180-0xA1)
+	for cp := rune(0xA1); cp < 0x180; cp++ {
+		accented = append(accented, cp)
+	}
+	everyday = union(union(union(gbAll, big5Common), union(eucRows(japanese.EUCJP, 0xA1, 0xCF), eucRows(korean.EUCKR, 0xA1, 0xC8))), accented)
+	everyday = slices.DeleteFunc(everyday, func(cp rune) bool { return cp == 0xAD }) // the soft hyphen draws nothing
+	var hanzi []rune
+	for _, cp := range big5Common {
+		if cp >= 0x4E00 {
+			hanzi = append(hanzi, cp)
+		}
+	}
+	everydayHanzi = union(union(hanzi, eucRows(simplifiedchinese.GBK, 0xB0, 0xD7)), eucRows(japanese.EUCJP, 0xB0, 0xCF))
+	kana = union([]rune("・ー"), eucRows(japanese.EUCJP, 0xA4, 0xA5))
+	hangul = eucRows(korean.EUCKR, 0xB0, 0xC8)
+}
+
+// eucRows is the repertoire of some rows of an EUC-like double-byte set.
+func eucRows(enc encoding.Encoding, first, last int) []rune {
+	var seqs [][]byte
+	for _, seq := range eucPairs(0xA1, 0xFE) {
+		if int(seq[0]) >= first && int(seq[0]) <= last {
+			seqs = append(seqs, seq)
+		}
+	}
+	return decodeRepertoire(enc, seqs)
 }
 
 func eucPairs(lo, hi int) [][]byte {

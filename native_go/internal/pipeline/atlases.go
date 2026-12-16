@@ -2,12 +2,12 @@ package pipeline
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"image"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"unicode/utf8"
 
@@ -26,10 +26,11 @@ type atlasJob struct {
 	custom    *inventory.Face
 	originals []*inventory.Face
 	keys      []uint32
-	base      []uint32 // the original sheet's keys, used if keys do not fit
+	optional  []uint32 // the keys to leave out if not all fit, most wanted first
 	sources   []effectiveSource
 	width     int
 	height    int
+	maxHeight int
 }
 
 type atlasOutput struct {
@@ -335,11 +336,11 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 	}
 
 	var chineseUI []uint32
-	if s.options.LatinChinese {
-		if chineseUI, err = chineseUIKeys(s.inv); err != nil {
-			return err
-		}
+	if chineseUI, err = chineseUIKeys(s.inv); err != nil {
+		return err
 	}
+
+	everyday := keyList(coverage.Everyday())
 
 	jobIDs := make(map[string]int)
 	var jobs []atlasJob
@@ -379,6 +380,14 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		if extra := s.cjkExtraKeys(use, keys); len(extra) > 0 {
 			keys = mergeKeyList(keys, extra)
 		}
+		// Names and mod texts come in any language. The sheet's own characters
+		// go first, then both Chinese scripts, then everyday ones of the rest.
+		optional := missingKeys(base, keys)
+		for _, wanted := range [][]uint32{chineseUI, everyday} {
+			extra := s.otherLanguageKeys(use, keys, wanted)
+			optional = append(optional, extra...)
+			keys = mergeKeyList(keys, extra)
+		}
 		sources := effectiveSources(custom, original, keys)
 		imported := userFaces(custom, family)
 		if use.Group == "latin" {
@@ -404,7 +413,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		if !ok {
 			j = len(jobs)
 			jobIDs[id] = j
-			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, base: base, sources: sources, width: width, height: height})
+			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, optional: optional, sources: sources, width: width, height: height})
 		}
 		useJobs[i] = j
 		bakedKeys, err := atlas.GlyphKeys(use.Baked.Payload)
@@ -416,7 +425,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			have[cp] = true
 		}
 		stripJobs[i] = -1
-		if use.Group == "latin" && len(chineseUI) > 0 {
+		if inOriginalSlots(use.Group) && s.options.LatinChinese && len(chineseUI) > 0 {
 			var stripKeys []uint32
 			for _, cp := range chineseUI {
 				if !have[cp] {
@@ -430,6 +439,19 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 				return distance(int(cjk[a].Weight), int(use.Template.Weight)) < distance(int(cjk[b].Weight), int(use.Template.Weight))
 			})
 			cjk = append(append([]*inventory.Face(nil), fallbacks...), cjk...)
+			// Kana, Hangul and more hanzi follow where the imported font has
+			// them and the sheet has room. The Russian one is too narrow for
+			// all of Hangul, and a part would leave gaps in every word.
+			more := [][]rune{coverage.Kana(), coverage.Hangul(), coverage.EverydayHanzi()}
+			if use.Group == "ru" {
+				more = slices.Delete(more, 1, 2)
+			}
+			stripOptional := slices.Clone(stripKeys)
+			for _, wanted := range more {
+				extra := drawnKeys(custom, fallbacks, have, missingKeys(stripKeys, keyList(wanted)))
+				stripOptional = append(stripOptional, extra...)
+				stripKeys = mergeKeyList(stripKeys, extra)
+			}
 			stripSources := effectiveSources(custom, cjk, stripKeys)
 			for k := range stripSources {
 				if imported[stripSources[k].face.Digest] {
@@ -445,7 +467,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			if !ok {
 				k = len(jobs)
 				jobIDs[id] = k
-				jobs = append(jobs, atlasJob{custom: custom, originals: cjk, keys: stripKeys, base: stripKeys, sources: stripSources, width: sw, height: 256})
+				jobs = append(jobs, atlasJob{custom: custom, originals: cjk, keys: stripKeys, optional: stripOptional, sources: stripSources, width: sw, height: 256, maxHeight: maxStripHeight})
 			}
 			stripJobs[i] = k
 		}
@@ -495,18 +517,8 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 				}
 				return keys
 			}
-			opts := atlas.Options{Executable: executable, WorkDir: s.work, Keys: runes(job.keys), Threads: threads, RawPixels: true, Width: job.width, Height: job.height}
+			opts := atlas.Options{Executable: executable, WorkDir: s.work, Keys: runes(job.keys), Threads: threads, RawPixels: true, Width: job.width, Height: job.height, MaxHeight: job.maxHeight, Optional: runes(job.optional)}
 			result, err := generate(ctx, fontSources[index], opts)
-			if errors.Is(err, atlas.ErrOverBudget) && len(job.base) < len(job.keys) {
-				// The appended characters would make a sheet the game cannot
-				// load. Draw only the original sheet's characters instead; the
-				// table drops appended keys that got no glyph.
-				opts.Keys = runes(job.base)
-				result, err = generate(ctx, fontSources[index], opts)
-				if err == nil {
-					result.Report.TrimmedToOriginal = len(job.keys) - len(job.base)
-				}
-			}
 			if err != nil {
 				return atlasOutput{}, err
 			}
@@ -574,6 +586,51 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 	}
 	s.report.ModeSizes = append(s.report.ModeSizes, s.modeSizes()...)
 	return nil
+}
+
+// maxStripHeight leaves room for the original sheet, and the letters moved
+// below it, within the tallest texture the game's renderer takes.
+const maxStripHeight = 16384 - 1536
+
+func keyList(chars []rune) []uint32 {
+	out := make([]uint32, len(chars))
+	for i, cp := range chars {
+		out[i] = uint32(cp)
+	}
+	return out
+}
+
+// missingKeys are the wanted keys that have lacks, in their own order.
+func missingKeys(have, wanted []uint32) []uint32 {
+	present := make(map[uint32]bool, len(have))
+	for _, cp := range have {
+		present[cp] = true
+	}
+	var out []uint32
+	for _, cp := range wanted {
+		if !present[cp] {
+			out = append(out, cp)
+		}
+	}
+	return out
+}
+
+// drawnKeys are the wanted characters the table lacks that the imported face
+// or one of its siblings draws.
+func drawnKeys(custom *inventory.Face, siblings []*inventory.Face, have map[uint32]bool, wanted []uint32) []uint32 {
+	var out []uint32
+	for _, cp := range wanted {
+		if have[cp] {
+			continue
+		}
+		for _, face := range append([]*inventory.Face{custom}, siblings...) {
+			if faceDraws(face, rune(cp)) {
+				out = append(out, cp)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // chineseUIKeys is every key of the game's Simplified and Traditional Chinese

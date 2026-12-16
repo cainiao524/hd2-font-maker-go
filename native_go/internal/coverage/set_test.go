@@ -1,6 +1,9 @@
 package coverage
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestStandardSets(t *testing.T) {
 	if got := len(Tongyong()); got != 8105 {
@@ -24,5 +27,32 @@ func TestStandardSets(t *testing.T) {
 		if union[i] <= union[i-1] {
 			t.Fatal("union is not strictly sorted")
 		}
+	}
+}
+
+func TestEverydayCoversEveryInterfaceLanguage(t *testing.T) {
+	has := func(set []rune) func(rune) bool {
+		m := map[rune]bool{}
+		for _, cp := range set {
+			m[cp] = true
+		}
+		return func(cp rune) bool { return m[cp] }
+	}
+	all, compact := has(Everyday()), has(slices.Concat(EverydayHanzi(), Kana(), Hangul()))
+	if n := len(Hangul()); n != 2350 {
+		t.Errorf("%d Hangul syllables", n)
+	}
+	for _, cp := range "哪些彈擊療槍薦弹击疗枪荐あアー働込한글게임" {
+		if !all(cp) || !compact(cp) {
+			t.Errorf("%c: everyday %v, compact %v", cp, all(cp), compact(cp))
+		}
+	}
+	for _, cp := range "ßłŻÑЖя「」，" {
+		if !all(cp) {
+			t.Errorf("everyday lacks %c", cp)
+		}
+	}
+	if all(0xAD) {
+		t.Error("the soft hyphen is not drawn")
 	}
 }

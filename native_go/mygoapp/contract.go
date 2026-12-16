@@ -53,6 +53,16 @@ type FontInfo struct {
 	// Siblings is a legacy field. The UI ignores it: importing a font only
 	// discovers faces inside the selected file, never neighboring files.
 	Siblings []FamilyFace
+	// Issues are what the user should know about the font, to be shown.
+	Issues []FontIssue
+}
+
+// FontIssue is advice about an imported font; the font is used as it is.
+type FontIssue struct {
+	Code  string // selects the "issue." message
+	Group string // the interface language concerned, empty for all
+	Chars string
+	Count int
 }
 
 type FontSelection struct {

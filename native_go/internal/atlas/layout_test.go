@@ -9,7 +9,7 @@ import (
 
 func TestPlaceInOriginalSlots(t *testing.T) {
 	// A fits its 12×12 slot, B's margin overflows its 6×6 slot, C has no new
-	// glyph, D's ink is far larger than its slot, and the space has no ink.
+	// glyph, D is far larger than its slot and moves below, and the space has no ink.
 	keys := []uint32{' ', 'A', 'B', 'C', 'D'}
 	table := tableFixture(keys, 1)
 	rows := GlyphHeaderSize + 4*len(keys)
@@ -45,13 +45,16 @@ func TestPlaceInOriginalSlots(t *testing.T) {
 	if !bytes.Equal(table, before) {
 		t.Fatal("mutated the original table")
 	}
-	if report.Placed != 3 || report.Trimmed != 1 || report.Kept != 2 || len(report.TooLarge) != 1 || report.TooLarge[0].Character != "U+0044" {
+	if report != (SlotReport{Placed: 4, Trimmed: 1, Moved: 1, Kept: 1}) {
 		t.Fatalf("report = %+v", report)
 	}
-	if sheet.Rect != original.Rect {
-		t.Fatalf("sheet = %v, want the original %v", sheet.Rect, original.Rect)
+	if sheet.Rect != image.Rect(0, 0, 32, 64) {
+		t.Fatalf("sheet = %v, want the original width and one added row", sheet.Rect)
 	}
-	if !bytes.Equal(out[:rows], table[:rows]) || !bytes.Equal(out[rows+28*len(keys):], table[rows+28*len(keys):]) {
+	if got := readFloat(out, 24); got != 1./64 {
+		t.Fatalf("1/height = %v", got)
+	}
+	if !bytes.Equal(out[:24], table[:24]) || !bytes.Equal(out[28:rows], table[28:rows]) || !bytes.Equal(out[rows+28*len(keys):], table[rows+28*len(keys):]) {
 		t.Fatal("header, keys or kerning changed")
 	}
 	row := func(i int) [7]float64 {
@@ -76,8 +79,8 @@ func TestPlaceInOriginalSlots(t *testing.T) {
 	if got := row(2); !near(got, [7]float64{20, 0, 6, 6, 5.2, -25.2, 24}) {
 		t.Errorf("B row = %v, want trimmed evenly into its 6×6 slot", got)
 	}
-	if got := row(4); !near(got, [7]float64{20, 20, 6, 6, 1, 2, 9.6}) {
-		t.Errorf("D row = %v, want the original row", got)
+	if got := row(4); !near(got, [7]float64{1, 34, 20, 20, 3.2, -27.2, 24}) {
+		t.Errorf("D row = %v, want the whole glyph under the original sheet", got)
 	}
 	if got := row(3); !near(got, [7]float64{0, 20, 8, 8, 1, 2, 9.6}) {
 		t.Errorf("C row = %v, want the original row", got)
@@ -89,10 +92,65 @@ func TestPlaceInOriginalSlots(t *testing.T) {
 	if at(5, 5) != 0xAA || at(25, 5) != 0xAA {
 		t.Error("new glyph pixels were not placed in their slots")
 	}
+	if at(5, 40) != 0xAA || at(22, 22) != 0 {
+		t.Error("the large glyph was not moved out of its slot")
+	}
 	if at(11, 11) != 0 {
 		t.Error("the slot outside the smaller new glyph was not cleared")
 	}
 	if at(26, 0) != 0x55 || at(4, 24) != 0x55 {
 		t.Error("pixels outside a redrawn slot, or a kept slot, changed")
+	}
+}
+
+// A character a sheet lacks is drawn with the header's copy of the question
+// mark, which has to move with it.
+func TestMissingCharacterGlyphFollowsTheQuestionMark(t *testing.T) {
+	keys := []uint32{'?', 'A'}
+	table := tableFixture(keys, 0)
+	rows := GlyphHeaderSize + 4*len(keys)
+	for j, v := range []float64{50, 60, 20, 30, 1, 2, 9} {
+		putFloat(table, rows+4*j, v)
+		putFloat(table, 40+4*j, v)
+	}
+	glyphs := map[rune]Glyph{}
+	for i, cp := range []rune{'?', 'A', '!'} { // ! sorts first, so rows shift
+		x := float64(10 + 30*i)
+		glyphs[cp] = Glyph{Unicode: cp, Advance: .5, AtlasBounds: &Bounds{Left: x, Top: 5, Right: x + 10, Bottom: 25}, PlaneBounds: &Bounds{Left: .1, Top: -.6}}
+	}
+	out, err := ReplaceMatchingGlyphTable(table, 128, 64, glyphs, nil, '!')
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := [2]float64{readFloat(out, 40), readFloat(out, 44)}; got != [2]float64{10, 5} {
+		t.Errorf("missing-character glyph is at %v, want the new question mark at 10, 5", got)
+	}
+}
+
+// Two fields that each read as far outside can blend into ink where slots meet.
+func TestGreyEdgeLeavesNothingToBlend(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for y := range 8 {
+		for x := range 8 {
+			copy(img.Pix[img.PixOffset(x, y):], []byte{48, 48, 255, 48})
+		}
+	}
+	inner := img.PixOffset(3, 3)
+	copy(img.Pix[inner:], []byte{112, 112, 234, 112}) // near the outline: kept
+	edge := img.PixOffset(0, 4)
+	copy(img.Pix[edge:], []byte{80, 80, 255, 80})
+	greyEdge(img, img.Rect)
+	if got := img.Pix[inner+2]; got != 234 {
+		t.Errorf("a texel next to the outline lost its corner data: %d", got)
+	}
+	for _, at := range []int{edge, img.PixOffset(5, 7)} {
+		neighbour := [3]int{255, 0, 0}
+		var mixed [3]int
+		for c := range 3 {
+			mixed[c] = (int(img.Pix[at+c]) + neighbour[c]) / 2
+		}
+		if m := median3(mixed[0], mixed[1], mixed[2]); m > 64 {
+			t.Errorf("blending with a neighbour gives %d", m)
+		}
 	}
 }

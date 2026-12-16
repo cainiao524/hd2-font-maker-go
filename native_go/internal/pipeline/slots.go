@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -221,6 +222,40 @@ func (s *buildState) cjkExtraKeys(use inventory.AtlasSelection, have []uint32) [
 		}
 	}
 	return extra
+}
+
+// DefaultFillLanguages are the languages filled unless a build says otherwise.
+// Traditional Chinese keeps to its own set, the widest of the four on its own.
+var DefaultFillLanguages = []string{"sc", "jp", "ko"}
+
+func isCJKGroup(group string) bool {
+	return group == "sc" || group == "tc" || group == "jp" || group == "ko"
+}
+
+// otherLanguageKeys are the wanted characters that a CJK sheet lacks and the
+// imported font draws. Player names and mod texts come in any language whatever
+// the interface's, and the game draws a character its sheet lacks as a question
+// mark.
+func (s *buildState) otherLanguageKeys(use inventory.AtlasSelection, have, wanted []uint32) []uint32 {
+	fill := s.options.FillLanguages
+	if fill == nil {
+		fill = DefaultFillLanguages
+	}
+	if s.base == nil || !isCJKGroup(use.Group) || !slices.Contains(fill, use.Group) {
+		return nil
+	}
+	present := make(map[uint32]bool, len(have))
+	for _, cp := range have {
+		present[cp] = true
+	}
+	var faces []*inventory.Face
+	for _, src := range s.slotSources(use.Archive, use.Template) {
+		faces = append(faces, src.face)
+	}
+	if len(faces) == 0 {
+		return nil
+	}
+	return drawnKeys(faces[0], faces[1:], present, wanted)
 }
 
 func (s *buildState) fallbackChain(already []*inventory.Face) []*inventory.Face {

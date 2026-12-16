@@ -56,8 +56,13 @@ type Options struct {
 	// increases, including to a non-power-of-two, until the glyphs fit; the
 	// game loads those tall sheets. Only past the 16384 px height limit does
 	// the width double.
-	Width    int
-	Height   int
+	Width  int
+	Height int
+	// MaxHeight limits a sheet with a Width. Zero means the texture limit.
+	MaxHeight int
+	// Optional lists keys, the most wanted first, that are left out from the
+	// end until a sheet with a Width fits. It is a subset of Keys.
+	Optional []rune
 	Progress func(string)
 }
 
@@ -72,8 +77,8 @@ type Report struct {
 	DefaultGlyphCharacters []string       `json:"default_glyph_characters"`
 	Threads                int            `json:"threads"`
 	CacheHit               bool           `json:"cache_hit"`
-	// TrimmedToOriginal counts appended characters left out because the
-	// sheet would pass MaxSheetPixels.
+	// TrimmedToOriginal counts appended characters left out because the sheet
+	// would pass MaxSheetPixels or the texture height limit.
 	TrimmedToOriginal int `json:"trimmed_to_original,omitempty"`
 }
 
@@ -240,7 +245,25 @@ func generateExternal(ctx context.Context, sources []Source, opts Options) (*Res
 }
 func fitSheet(run func(width, height int) (*Result, error), opts Options) (*Result, error) {
 	if opts.Width > 0 {
-		return growHeight(run, opts.Width, opts.Height)
+		// The generator packs loosely and is only asked for a few heights, so
+		// it gets twice the room and the budget is checked after compacting.
+		limit := maxSheetSide
+		if opts.MaxHeight > 0 {
+			limit = min(limit, opts.MaxHeight)
+		}
+		room := min(opts.Width*limit, MaxSheetPixels)
+		if least := (len(opts.Keys) - len(opts.Optional)) * leastGlyphPixels; least > room {
+			return nil, fmt.Errorf("%w (%d glyphs)", ErrOverBudget, len(opts.Keys)-len(opts.Optional))
+		}
+		width, height := canvas(opts.Width, opts.Height, len(opts.Keys))
+		result, err := growHeight(run, width, height, 2*MaxSheetPixels)
+		if err != nil {
+			return nil, err
+		}
+		if result, err = compact(result, opts.Width, room/opts.Width, opts.Optional); err != nil {
+			return nil, err
+		}
+		return result, nil
 	}
 	maxWidth := opts.MaxWidth
 	if maxWidth <= 0 || maxWidth > MaxAtlasWidth {
@@ -286,11 +309,29 @@ const MaxSheetPixels = 2048 * 11776
 // ErrOverBudget means the glyphs do not fit in MaxSheetPixels.
 var ErrOverBudget = errors.New("atlas glyphs do not fit the game's texture memory budget")
 
+// Sheet area per glyph in px, padding included: a hanzi-sized glyph as the
+// generator packs it, and less than any usable CJK font can do.
+const (
+	looseGlyphPixels = 2100
+	leastGlyphPixels = 800
+)
+
+// canvas is the first size to ask the generator for. Every size that does not
+// fit costs a full load of the fonts, so it starts where count glyphs should
+// fit, wider than the sheet when the height would not do.
+func canvas(width, height, count int) (int, int) {
+	area := count * looseGlyphPixels
+	for width*maxSheetSide < area && 2*width <= maxSheetSide {
+		width *= 2
+	}
+	return width, min(max(height, (area/width+63)&^63), maxSheetSide)
+}
+
 // growHeight keeps the original width and lengthens the sheet until the glyphs
 // fit. The added height is not forced to a power of two. A sheet that would
 // pass maxSheetSide in height doubles its width and starts over at the
-// original height instead. No sheet is asked for past MaxSheetPixels.
-func growHeight(run func(width, height int) (*Result, error), width, height int) (*Result, error) {
+// original height instead. No sheet is asked for past maxPixels.
+func growHeight(run func(width, height int) (*Result, error), width, height, maxPixels int) (*Result, error) {
 	if width < 1 || width > maxSheetSide {
 		return nil, fmt.Errorf("atlas width %d is not usable", width)
 	}
@@ -300,9 +341,9 @@ func growHeight(run func(width, height int) (*Result, error), width, height int)
 	start := height
 	var last error
 	for attempt := 0; attempt < 80; attempt++ {
-		if height > maxSheetSide || width*height > MaxSheetPixels {
-			if width*2 > maxSheetSide || width*2*start > MaxSheetPixels {
-				if width*height > MaxSheetPixels {
+		if height > maxSheetSide || width*height > maxPixels {
+			if width*2 > maxSheetSide || width*2*start > maxPixels {
+				if width*height > maxPixels {
 					return nil, fmt.Errorf("%w (%d px wide; last error: %v)", ErrOverBudget, width, last)
 				}
 				break

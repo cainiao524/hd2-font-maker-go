@@ -143,7 +143,23 @@ func (b *Backend) inspectSource(ctx context.Context, path string, saved bool) (m
 	info.Path = stored
 	// Only collection faces inside the selected file are discovered.
 	info.Siblings = nil
+	info.Issues = b.fontIssues(data)
 	return info, nil
+}
+
+// fontIssues is advice, so a font it cannot check has none.
+func (b *Backend) fontIssues(data []byte) []mygoapp.FontIssue {
+	processor, err := fontcore.NewProcessor(b.binDir, 1)
+	if err != nil {
+		return nil
+	}
+	defer processor.Close()
+	issues, _ := processor.Check(data, 0)
+	out := make([]mygoapp.FontIssue, len(issues))
+	for i, issue := range issues {
+		out[i] = mygoapp.FontIssue(issue)
+	}
+	return out
 }
 
 func (b *Backend) Preview(ctx context.Context, req mygoapp.PreviewRequest) (mygoapp.PreviewResult, error) {

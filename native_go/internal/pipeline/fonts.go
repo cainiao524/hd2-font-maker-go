@@ -63,6 +63,27 @@ func (s *buildState) styles() error {
 		return err
 	}
 	s.report.Performance["unique_styles"] = len(jobs)
+	// An oversized font is fitted to each game font in turn.
+	fitIDs := make(map[string]int)
+	fits := make([]int, len(s.templates))
+	var fitJobs []func(context.Context) (fittedFace, error)
+	for i, original := range s.templates {
+		styled := results[indices[requests[i].key]].face
+		key := styled.Digest + "|" + original.Digest
+		id, ok := fitIDs[key]
+		if !ok {
+			id = len(fitJobs)
+			fitIDs[key] = id
+			fitJobs = append(fitJobs, func(ctx context.Context) (fittedFace, error) {
+				return s.fitToGame(ctx, styled, original)
+			})
+		}
+		fits[i] = id
+	}
+	fitted, err := runJobs(s.ctx, fitJobs, s.options.Workers, s.stage("Fitting glyph size"))
+	if err != nil {
+		return err
+	}
 	styleWeight := make(map[string]int)
 	mode := "uniform"
 	if s.options.MatchWeights {
@@ -73,7 +94,8 @@ func (s *buildState) styles() error {
 	for i, original := range s.templates {
 		r := requests[i]
 		styled := results[indices[r.key]]
-		face := styled.face
+		fit := fitted[fits[i]]
+		face := fit.face
 		s.styled[original.Digest] = face
 		styleWeight[s.fallbackKey(original, face)] = r.weight
 		if !seenStyle[r.key] {
@@ -85,7 +107,8 @@ func (s *buildState) styles() error {
 			ProcessOutlines: s.options.ProcessOutlines, PixelGrid: r.plan.source.pixel,
 			SourceSHA256: face.Digest, SourceName: face.Name,
 			OriginalName: original.Name, OriginalSHA256: original.Digest, Group: original.Group,
-			SyntheticFallbacks: styled.fallbacks,
+			SyntheticFallbacks: styled.fallbacks, LetterScale: reportedScale(fit.fit.Letters), HanziScale: reportedScale(fit.fit.Hanzi),
+			KeptStroke: r.plan.method == "synthetic_reduction" && styled.face.Digest == r.plan.source.face.Digest,
 		})
 	}
 	s.report.Performance["synthetic_fallbacks"] = totalFallbacks
@@ -194,13 +217,14 @@ func (s *buildState) fonts() error {
 	for _, original := range s.templates {
 		m := merged[templateMerge[original.Digest]]
 		layout := s.styled[original.Digest]
-		key := jobKey(m.face.Digest, original.Format, original.UPM, layout.Digest, s.options.ProcessOutlines)
+		lines, linesKey := lineLayout(layout, original)
+		key := jobKey(m.face.Digest, original.Format, original.UPM, linesKey, s.options.ProcessOutlines)
 		i, ok := conversionIDs[key]
 		if !ok {
 			i = len(conversionJobs)
 			conversionIDs[key] = i
 			conversionJobs = append(conversionJobs, func(ctx context.Context) (replacement, error) {
-				data, metrics, err := s.ops.Conform(ctx, m.data, original.Format == "ttf", original.UPM, layout.Data, s.options.ProcessOutlines)
+				data, metrics, err := s.ops.Conform(ctx, m.data, original.Format == "ttf", original.UPM, lines, s.options.ProcessOutlines)
 				if err != nil {
 					return replacement{}, err
 				}

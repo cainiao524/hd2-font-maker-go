@@ -19,9 +19,10 @@ func ContourCount(p Path) int {
 
 // AbsArea is the absolute signed area of p, with the same curve contribution
 // the native bridge uses so a before/after ratio is stable.
-func AbsArea(p Path) float64 { return math.Abs(signedArea(p)) }
+func AbsArea(p Path) float64 { return math.Abs(SignedArea(p)) }
 
-func signedArea(p Path) float64 {
+// SignedArea is positive for counter-clockwise outlines, y up.
+func SignedArea(p Path) float64 {
 	var sum float64
 	var start, last [2]float64
 	open := false

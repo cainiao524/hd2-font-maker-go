@@ -111,6 +111,7 @@ func ReplaceMatchingGlyphTable(original []byte, width, height int, glyphs map[ru
 	copy(out[:68], original[:68])
 	putFloat(out, 20, recipW)
 	putFloat(out, 24, recipH)
+	followDefaultGlyph(original, out)
 	return out, nil
 }
 

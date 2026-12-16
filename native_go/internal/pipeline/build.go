@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"hd2font/native/internal/archiveio"
+	"hd2font/native/internal/fontcore"
 	"hd2font/native/internal/inventory"
 	"hd2font/native/internal/release"
 	"hd2font/native/internal/sfntio"
@@ -26,6 +27,7 @@ type replacement struct {
 	required map[rune]struct{}
 }
 type buildState struct {
+	checks        sync.Mutex // guards report.FontIssues
 	ctx           context.Context
 	inv           *inventory.Inventory
 	ops           fontOps
@@ -401,8 +403,22 @@ func runJobs[T any](ctx context.Context, jobs []func(context.Context) (T, error)
 }
 
 func (s *buildState) readFont(ctx context.Context, path string) ([]byte, error) {
+	read := func(_ context.Context, path string) ([]byte, error) { return os.ReadFile(path) }
 	if s.options.ReadFont != nil {
-		return s.options.ReadFont(ctx, path)
+		read = s.options.ReadFont
 	}
-	return os.ReadFile(path)
+	data, err := read(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	// Advice only: a font that cannot be checked fails later with its reason.
+	if issues, err := s.ops.Check(data, 0); err == nil && len(issues) > 0 {
+		s.checks.Lock()
+		defer s.checks.Unlock()
+		if s.report.FontIssues == nil {
+			s.report.FontIssues = map[string][]fontcore.Issue{}
+		}
+		s.report.FontIssues[filepath.Base(path)] = issues
+	}
+	return data, nil
 }
