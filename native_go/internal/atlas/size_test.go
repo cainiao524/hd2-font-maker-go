@@ -72,3 +72,21 @@ func TestHopelessSheetIsNotGenerated(t *testing.T) {
 		t.Fatalf("err = %v, want ErrOverBudget", err)
 	}
 }
+
+// A first guess near the height limit that is a little short goes on at double
+// width, where the same number of pixels is within the budget.
+func TestGrowHeightWidensFromTheAreaItReached(t *testing.T) {
+	run := func(width, height int) (*Result, error) {
+		if width*height < 2048*15200 {
+			return nil, errors.New("Error: Could not fit 235 out of 14525 glyphs into the atlas.")
+		}
+		return sheet(width, height), nil
+	}
+	result, err := growHeight(run, 2048, 14912, 2*MaxSheetPixels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := result.Image.Bounds(); b.Dx() != 4096 {
+		t.Fatalf("sheet = %v, want 4096 wide", b)
+	}
+}

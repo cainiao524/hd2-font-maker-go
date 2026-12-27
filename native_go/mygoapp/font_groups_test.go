@@ -26,22 +26,20 @@ func TestBodyTitleGroupEditsAreIsolatedAndPortable(t *testing.T) {
 	awaitState(t, a, func() bool { return !a.busy && !a.previewBusy })
 	tt := ui.NewTester(func(c *ui.Context) { a.groupEditor(c) }, 515, 940)
 	choose := func(label, value string) { clickEditor(t, tt, label); clickEditor(t, tt, value) }
-	body, title, scope := "正文（400 / 500） · 已导入字体", "标题（700） · 已导入字体", "应用到 · 字体应用"
-	choose(body, "A")
-	choose(title, "B")
+	const body, title = " · 正文（400 / 500）", " · 标题（700）"
+	choose("全部语言"+body, "A")
+	choose("全部语言"+title, "B")
 	if !maps.Equal(a.settings.Font.WeightFaces, map[int]int{400: 0, 500: 0, 700: 1}) {
 		t.Fatal("global pair pins", a.settings.Font)
 	}
-	choose(scope, "简体中文")
-	choose(body, "C")
-	choose(title, "D")
-	choose("标题（700） · 自动适配", "原样")
+	choose("简体中文"+body, "C")
+	choose("简体中文"+title, "D")
+	choose("简体中文"+title, "→ 原样")
 	if r := a.groupRows("sc"); r[400].face.Path != "C.ttf" || r[500].face.Path != "C.ttf" || r[700].face.Path != "D.ttf" || !r[700].raw {
 		t.Fatal("SC group", r)
 	}
-	choose(scope, "日语")
-	choose(body, "D")
-	choose(title, "B")
+	choose("日语"+body, "D")
+	choose("日语"+title, "B")
 	if r := a.groupRows("jp"); r[500].face.Path != "D.ttf" || r[700].face.Path != "B.ttf" || r[700].raw {
 		t.Fatal("JP group", r)
 	}
@@ -55,8 +53,8 @@ func TestBodyTitleGroupEditsAreIsolatedAndPortable(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(saved.BuildRequest, a.settings.BuildRequest) {
 		t.Fatal("restart lost groups:", err)
 	}
-	choose(scope, "简体中文")
 	clickEditor(t, tt, "字重槽位")
+	choose("字重槽位 · 编辑语言", "简体中文")
 	choose("标题 · XiangHe SC Bold · 字重槽位", "↳ A")
 	if req, ok := a.previewForSelection(); !ok || req.Font.Path != "A.ttf" || req.SourceIndex != 1 || req.SourceRaw || req.Weight != 700 {
 		t.Fatal("direct face lost to language group", req)
@@ -76,7 +74,8 @@ func TestBodyTitleGroupEditsAreIsolatedAndPortable(t *testing.T) {
 		t.Fatal("removed group face or redundant mode survived", r)
 	}
 	tt.Frame()
-	clickEditor(t, tt, "恢复全局字体组")
+	choose("简体中文"+body, "A · 自动")
+	choose("简体中文"+title, "B · 自动")
 	if a.langPath("sc") != "" || a.langPath("jp") == "" || !slices.Equal(a.settings.Languages, gameLanguages) {
 		t.Fatal("group reset changed other languages")
 	}
@@ -149,18 +148,18 @@ func TestSharedWesternScopeIsVisibleAndEditableWithoutSelectingRussian(t *testin
 	if !tt.HasText("实际输出也包含共用图集") || !slices.Contains(a.appliedGroups(), "latin") || slices.Contains(a.appliedGroups(), "ru") {
 		t.Fatal("Traditional Chinese's actual scope hidden", tt.Texts())
 	}
-	clickEditor(t, tt, "应用到 · 字体应用")
+	clickEditor(t, tt, "字重槽位")
+	clickEditor(t, tt, "字重槽位 · 编辑语言")
 	clickEditor(t, tt, "英语 / 西文共用")
 	if a.groupScope != "latin" || !slices.Equal(a.settings.Languages, []string{"tc"}) {
 		t.Fatal("editing shared slots changed export checkboxes")
 	}
-	clickEditor(t, tt, "字重槽位")
 	if !tt.HasText("Nimbus Bold") || !tt.HasText("FSSinclair-Medium") {
 		t.Fatal("shared slots not shown")
 	}
 	a.settings.Languages = []string{"sc"}
 	tt.Frame()
-	if tt.HasText("实际输出也包含共用图集") || slices.Contains(a.appliedGroups(), "latin") || a.groupScope != "" {
+	if tt.HasText("实际输出也包含共用图集") || slices.Contains(a.appliedGroups(), "latin") || a.groupScope != "sc" {
 		t.Fatal("Simplified incorrectly inherits Western")
 	}
 }

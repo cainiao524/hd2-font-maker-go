@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"embed"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -34,7 +35,8 @@ func main() {
 	outlines := flag.Bool("outlines", true, "process outlines when exporting")
 	weights := flag.Bool("match-weights", true, "fit the original slot weights when exporting")
 	name := flag.String("name", "HD2 Custom Fonts", "mod name when exporting")
-	latinChinese := flag.Bool("latin-chinese", false, "append Chinese UI characters under the Latin atlases when exporting")
+	fill := flag.String("fill", "cjk", "UI atlases that also get everyday characters of other languages when exporting: none, cjk or all")
+	latinChinese := flag.Bool("latin-chinese", false, "same as --fill all")
 	flag.Parse()
 	if *licenses {
 		text, e := notices.ReadFile("NOTICES.txt")
@@ -67,7 +69,16 @@ func main() {
 						groups[i] = strings.TrimSpace(groups[i])
 					}
 					sort.Strings(groups)
-					_, e = b.Generate(ctx, mygoapp.BuildRequest{GameFolder: *game, Font: mygoapp.FontSelection{Path: info.Path}, Languages: groups, MatchWeights: *weights, ProcessOutlines: *outlines, StripEmptyGlyphs: true, LatinChinese: *latinChinese, ModName: *name, OutputZIP: *out}, nil)
+					scope, ok := map[string]string{"none": mygoapp.FillNone, "cjk": mygoapp.FillCJK, "all": mygoapp.FillAll}[*fill]
+					if !ok {
+						e = errors.New("--fill takes none, cjk or all")
+					}
+					if *latinChinese {
+						scope = mygoapp.FillAll
+					}
+					if e == nil {
+						_, e = b.Generate(ctx, mygoapp.BuildRequest{GameFolder: *game, Font: mygoapp.FontSelection{Path: info.Path}, Languages: groups, MatchWeights: *weights, ProcessOutlines: *outlines, StripEmptyGlyphs: true, Fill: scope, ModName: *name, OutputZIP: *out}, nil)
+					}
 				}
 				cancel()
 			} else {

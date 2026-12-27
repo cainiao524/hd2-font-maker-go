@@ -19,6 +19,11 @@ type FontFace struct {
 	Axes  []AxisInfo `json:"axes,omitempty"`
 	// Style is the face's family, weight, width and slope for weight matching.
 	Style FaceStyle `json:"style"`
+	// MadeFor is the language group the face was designed for, read from its
+	// contents, or empty for none in particular. Covers are the groups whose
+	// everyday characters it has.
+	MadeFor string   `json:"made_for,omitempty"`
+	Covers  []string `json:"covers,omitempty"`
 }
 
 type FaceStyle struct {
@@ -122,8 +127,17 @@ type BuildRequest struct {
 	ReplaceIlluminate bool                     `json:"replace_illuminate,omitempty"`
 	ReplaceCyborg     bool                     `json:"replace_cyborg,omitempty"`
 	StripEmptyGlyphs  bool                     `json:"strip_empty_glyphs,omitempty"`
-	LatinChinese      bool                     `json:"latin_chinese,omitempty"`
+	// Fill is which UI sheets get everyday characters of other languages.
+	Fill string `json:"fill,omitempty"`
 }
+
+// The choices of BuildRequest.Fill: the four CJK sheets, no sheet, or the Latin
+// and Russian ones as well, which take much more video memory.
+const (
+	FillCJK  = ""
+	FillNone = "none"
+	FillAll  = "all"
+)
 
 type PreviewRequest struct {
 	Font            FontSelection

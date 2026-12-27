@@ -77,6 +77,9 @@ func Everyday() []rune { return append([]rune(nil), everyday...) }
 // and JIS X 0208 level 1.
 func EverydayHanzi() []rune { return append([]rune(nil), everydayHanzi...) }
 
+// GB2312CommonHanzi is the 3,755 level-1 hanzi of GB2312.
+func GB2312CommonHanzi() []rune { return eucRows(simplifiedchinese.GBK, 0xB0, 0xD7) }
+
 // Kana is hiragana and katakana with the marks used between them.
 func Kana() []rune { return append([]rune(nil), kana...) }
 

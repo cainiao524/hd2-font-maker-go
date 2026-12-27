@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -180,6 +181,7 @@ func (s *buildState) inspectLanguageFonts() error {
 
 func (s *buildState) applyLanguageSlots() error {
 	seen := map[string]bool{}
+	var jobs []func(context.Context) (slotResult, error)
 	for _, r := range s.inv.Resources {
 		faces := r.Faces
 		if len(faces) == 0 {
@@ -227,10 +229,22 @@ func (s *buildState) applyLanguageSlots() error {
 			if !ownFont && direct < 0 && target == int(face.Weight) {
 				continue
 			}
-			if err := s.overrideSlot(r.Archive, face, plan, sources, target); err != nil {
-				return err
-			}
+			jobs = append(jobs, func(ctx context.Context) (slotResult, error) {
+				return s.overrideSlot(ctx, r.Archive, face, plan, sources, target, ownFont)
+			})
 		}
+	}
+	results, err := runJobs(s.ctx, jobs, s.options.Workers, s.stage("Preparing language fonts"))
+	if err != nil {
+		return err
+	}
+	for _, r := range results {
+		s.slotStyled[r.key], s.slotRepl[r.key] = r.styled, r.replacement
+		if s.slotFallbacks == nil {
+			s.slotFallbacks = map[string][]*inventory.Face{}
+		}
+		s.slotFallbacks[r.key] = r.fallbacks
+		s.noteEmpty(r.name, r.empty)
 	}
 	return nil
 }
@@ -269,64 +283,79 @@ func slotLabel(match, kept, own bool, tier, member int) string {
 	return fmt.Sprintf("custom:%d", tier)
 }
 
-func (s *buildState) overrideSlot(archive string, original *inventory.Face, plan sourcePlan, sources []weightSource, target int) error {
-	styled, _, err := s.renderWeight(s.ctx, plan)
+type slotResult struct {
+	key, name   string
+	styled      *inventory.Face
+	fallbacks   []*inventory.Face
+	replacement replacement
+	empty       []rune
+}
+
+// overrideSlot draws one game slot with its own choice of imported font. With
+// own, sources are only the language's fonts, and the other imported ones lend
+// the characters those lack.
+func (s *buildState) overrideSlot(ctx context.Context, archive string, original *inventory.Face, plan sourcePlan, sources []weightSource, target int, own bool) (slotResult, error) {
+	result := slotResult{key: archive + "/" + original.Digest, name: original.Name}
+	styled, _, err := s.renderWeight(ctx, plan)
 	if err != nil {
-		return err
+		return result, err
 	}
-	fit, err := s.fitToGame(s.ctx, styled, original)
+	fit, err := s.fitToGame(ctx, styled, original)
 	if err != nil {
-		return err
+		return result, err
 	}
 	styled = fit.face
 	var family []*inventory.Face
 	for _, other := range sources {
 		family = append(family, other.face)
 	}
-	fallbacks := familyFallbacks(family, plan.source.face, target)
-	if s.slotFallbacks == nil {
-		s.slotFallbacks = map[string][]*inventory.Face{}
+	siblings := familyFallbacks(family, plan.source.face, target)
+	var lent []*inventory.Face
+	if own {
+		if lent, err = s.lend(ctx, family, original, target); err != nil {
+			return result, err
+		}
 	}
-	key := archive + "/" + original.Digest
-	s.slotFallbacks[key] = fallbacks
+	// The sheets take everything; they have no such limit as a font's.
+	result.styled, result.fallbacks = styled, slices.Concat(siblings, lent)
 	// The runtime font must still cover the game's original characters when
 	// a language or slot chooses an imported face with incomplete coverage.
 	game := atlasOriginals(s.inv, archive, slotGroup(archive, original), original.Group == "sc" || original.Group == "tc")
 	slices.SortStableFunc(game, func(a, b *inventory.Face) int {
 		return distance(int(a.Weight), int(original.Weight)) - distance(int(b.Weight), int(original.Weight))
 	})
-	fallbacks = append(slices.Clone(fallbacks), game...)
-	var parts [][]byte
-	for _, other := range fallbacks {
-		parts = append(parts, other.Data)
-	}
-	merged, err := s.ops.Merge(s.ctx, styled.Data, parts)
+	merged, required, err := s.mergeFirst(ctx, styled,
+		func() ([]*inventory.Face, error) { return slices.Concat(siblings, lent, game), nil },
+		func() ([]*inventory.Face, error) {
+			if own {
+				return slices.Concat(siblings, game), nil
+			}
+			lent, err := s.lend(ctx, []*inventory.Face{plan.source.face}, original, target)
+			return append(lent, game...), err
+		},
+		func() ([]*inventory.Face, error) { return game, nil })
 	if err != nil {
-		return err
+		return result, err
 	}
-	ttf := original.Format == "ttf"
 	lines, _ := lineLayout(styled, original)
-	converted, metrics, err := s.ops.Conform(s.ctx, merged, ttf, original.UPM, lines, s.options.ProcessOutlines)
+	converted, metrics, err := s.ops.Conform(ctx, merged, original.Format == "ttf", original.UPM, lines, s.options.ProcessOutlines)
 	if err != nil {
-		return err
+		return result, err
 	}
 	registered, err := s.ops.Register(converted, original.Data)
 	if err != nil {
-		return err
+		return result, err
 	}
-	required := unionFaces(append([]*inventory.Face{styled}, fallbacks...)...)
 	if s.options.StripEmptyGlyphs {
 		stripped, removed, err := stripEmptyGlyphs(registered)
 		if err != nil {
-			return err
+			return result, err
 		}
 		if len(removed) > 0 {
-			registered = stripped
+			registered, result.empty = stripped, removed
 			required = withoutRunes(required, removed)
-			s.noteEmpty(original.Name, removed)
 		}
 	}
-	s.slotStyled[key] = styled
-	s.slotRepl[key] = replacement{data: registered, metrics: metrics, required: required}
-	return nil
+	result.replacement = replacement{data: registered, metrics: metrics, required: required}
+	return result, nil
 }

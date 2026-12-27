@@ -61,7 +61,7 @@ func run(ctx context.Context, args []string, output, progress io.Writer) error {
 	flags.BoolVar(&options.ReplaceEmoji, "emoji", false, "replace only the Noto Emoji slot")
 	flags.BoolVar(&options.ReplaceSteelworks, "steelworks", false, "replace Steelworks")
 	flags.BoolVar(&options.LatinChinese, "latin-chinese", false, "append Chinese UI characters under the Latin sheets for English UIs")
-	flags.Func("fill", "CJK languages whose UI sheets also get everyday characters of the others (default sc,jp,ko; empty for none)", func(value string) error {
+	flags.Func("fill", "CJK languages whose UI sheets also get everyday characters of the others (default sc,tc,jp,ko; empty for none)", func(value string) error {
 		options.FillLanguages = []string{}
 		for _, language := range strings.Split(value, ",") {
 			switch language = strings.TrimSpace(language); language {

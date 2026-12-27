@@ -256,10 +256,12 @@ func ResolveSlotWeight(weights []uint16, pins map[int]int, target, anchor int, m
 }
 
 // A mixed selection uses the target's actual wght coordinate plus any manual
-// offset from the axis default. Lone variable fonts retain their legacy offset.
+// offset from the axis default. A coordinate the user chose for a lone variable
+// font stands for its regular weight; its default does not, since many fonts
+// start at Thin.
 func WeightCoordinate(minimum, initial, maximum, selected float32, target int, mixed bool) float32 {
 	anchor := float32(400)
-	if mixed {
+	if mixed || selected == initial {
 		anchor = initial
 	}
 	return max(minimum, min(maximum, selected+float32(target)-anchor))

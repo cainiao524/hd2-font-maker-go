@@ -3,11 +3,15 @@ package sfntio
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"math/bits"
 	"sort"
 )
+
+// ErrFull means merging fonts would pass the glyph count one font can hold.
+var ErrFull = errors.New("the merged font would exceed OpenType's 65,535 glyphs")
 
 // Font owns unpadded table bytes. Glyph IDs and table contents are not interpreted
 // or reordered. Bytes changes only head.checkSumAdjustment within table data.

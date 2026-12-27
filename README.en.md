@@ -26,8 +26,8 @@
 Download [HD2FontMaker.exe for Windows x64](https://github.com/cainiao524/hd2-font-maker-go/releases/latest/download/HD2FontMaker.exe) and put it in a writable folder outside the game. Windows releases from 2.2.8 onward ship just this executable. No DLLs, helper programs, Python, Go, or saved settings are needed. Supply your own fonts and local Helldivers 2 game files.
 
 1. Select the game installation or its `data` folder. Add or drop one or more TTF, OTF, TTC or OTC files. Remove any file from the imported list without deleting the original.
-2. Select the game font groups to export. In the font assignment panel, give body (400/500) font 1 and title (700) font 2. With weight matching enabled, automatic adaptation uses the native weight axis or adjusts a static face once. Use the unchanged option for the exact source weight.
-3. Choose a language group to override the global choices; individual slots override only that slot. Keeping an original slot preserves its font and atlas. Preview follows the assignment and pages through Cyrillic and extended Latin samples.
+2. Select the game font groups to export. **You can import several fonts at once**: the program reads what the files contain, not their names, and gives Simplified Chinese, Traditional Chinese, Japanese, Korean and Western fonts to their own languages, with bold faces for titles. Fonts made for no particular language serve all of them. With just two such fonts, the first is used for body text and the second for titles.
+3. Check or change the result in the **Apply fonts** table: one row per language, with body (400/500) and title (700) cells, and an "All languages" row for a common choice. Without a bold file the title is thickened once and marked. "→ As drawn" keeps the source weight; variable fonts use their own weight axis. Weight slots below the table override one slot only, and keeping an original slot preserves its font and atlas. Click a language name to preview it.
 4. Generate the ZIP and install it using your mod manager. The default is `HD2-Custom-Font.zip` **beside the EXE**, followed by `HD2-Custom-Font (2).zip`, etc. You can choose another new file; existing files are never overwritten. Font data and settings last for the current session only.
 
 Simplified Chinese alone replaces two Chinese atlases; Russian is separate. Traditional Chinese, Japanese and Korean each include the three shared Western atlases by default. Keep all three Western slots original to omit those atlases. Nine Western interface languages share the same atlases. [Language and atlas reference (Chinese)](docs/LANGUAGE-ATLASES.zh-CN.txt).
@@ -36,7 +36,7 @@ Simplified Chinese alone replaces two Chinese atlases; Russian is separate. Trad
 
 Run `.\test.ps1` then `.\package.ps1 -SkipBuild`; the sole release asset is `dist/HD2FontMaker.exe`. For CLI export use `--font <file> --game <folder> --languages sc` with optional `--output <new zip>`. Use `--licenses` for embedded notices. Large fonts and atlases require additional RAM. Only share fonts and mods you may redistribute.
 
-[Build requirements](native_go/SOURCE_BUILD.txt) · [2.2.10 validation (Chinese)](docs/validation/VALIDATION-2.2.10.zh-CN.txt) · [All validation reports](docs/validation/README.md) · [Release history](RELEASE_NOTES.md) · [MIT license](LICENSE). Game patch contents were checked offline; this release has not been tested in every in-game screen or language.
+[Build requirements](native_go/SOURCE_BUILD.txt) · [2.2.11 validation (Chinese)](docs/validation/VALIDATION-2.2.11.zh-CN.txt) · [All validation reports](docs/validation/README.md) · [Release history](RELEASE_NOTES.md) · [MIT license](LICENSE). Game patch contents were checked offline; this release has not been tested in every in-game screen or language.
 
 ## Credits
 

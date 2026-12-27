@@ -22,14 +22,14 @@ func TestAdvancedPanelsCollapsedAndOpen(t *testing.T) {
 	a.settings.Languages = []string{"sc", "latin"}
 	a.groupScope = "sc"
 	tt := ui.NewTester(a.view, 1200, 3200)
-	if !tt.HasText("字重槽位") || !tt.HasText("补字模式") || !tt.HasText("表情字体") {
+	if !tt.HasText("字重槽位") || !tt.HasText("按字体补字") || !tt.HasText("表情字体") {
 		t.Fatalf("collapsed panels missing: %v", tt.Texts())
 	}
 	if tt.HasText("XiangHe SC Bold") || tt.HasText("补全") {
 		t.Fatal("slot details or mode buttons are visible while the panel is collapsed")
 	}
-	assertSummaryBesideHeader(t, tt.Texts(), "字重槽位", "沿用字重分配", "补字模式")
-	assertSummaryBesideHeader(t, tt.Texts(), "补字模式", "追加", "表情字体")
+	assertSummaryBesideHeader(t, tt.Texts(), "字重槽位", "沿用字重分配", "生成字体 ZIP")
+	assertSummaryBesideHeader(t, tt.Texts(), "按字体补字", "中日韩", "表情字体")
 	reveal(t, tt, "字重槽位")
 	savePanelShot(t, tt, "gui-panels-collapsed.png")
 	a.settings.Languages = []string{"sc", "jp", "latin"}
@@ -38,7 +38,7 @@ func TestAdvancedPanelsCollapsedAndOpen(t *testing.T) {
 		"jp": {Path: "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"},
 	}
 	tt.Frame()
-	for _, label := range []string{"字重槽位", "补字模式", "表情字体", "阵营字", "运行时空字形"} {
+	for _, label := range []string{"字重槽位", "按字体补字", "表情字体", "阵营字", "运行时空字形"} {
 		reveal(t, tt, label)
 		if err := tt.Click(label); err != nil {
 			t.Fatal(label, err)
@@ -48,7 +48,7 @@ func TestAdvancedPanelsCollapsedAndOpen(t *testing.T) {
 	if !tt.HasText("XiangHe SC Bold") || tt.HasText("Nimbus Bold") || tt.HasText("MOT-Folk Pro B") {
 		t.Fatalf("expanded slots missing: %v", tt.Texts())
 	}
-	if !tt.HasText("NotoSansCJK-Regular.ttc") || tt.HasText("NotoSansCJK-Bold.ttc") || !tt.HasText("用 本语言字体 · 粗体 700") {
+	if !tt.HasText("NotoSansCJK-Regular.ttc") || !tt.HasText("NotoSansCJK-Bold.ttc") || !tt.HasText("用 本语言字体 · 粗体 700") {
 		t.Fatalf("language fonts or bindings missing: %v", tt.Texts())
 	}
 	if tt.HasText("Supermolot") {
@@ -194,7 +194,7 @@ func TestFontIssuesFollowTheBuild(t *testing.T) {
 	a.settings.Locale = "en"
 	a.settings.Languages = []string{"sc", "ru"}
 	a.settings.ProcessOutlines = true
-	a.importedFonts = []FontInfo{{Path: "a.ttf", Issues: []FontIssue{
+	a.importedFonts = []FontInfo{{Path: a.settings.Font.Path, Issues: []FontIssue{
 		{Code: "misplaced", Chars: "Äö", Count: 2},
 		{Code: "uneven", Group: "ru", Chars: "НП", Count: 2},
 		{Code: "missing", Group: "ru", Chars: "Ж", Count: 7},
@@ -219,6 +219,10 @@ func TestFontIssuesFollowTheBuild(t *testing.T) {
 	a.importedFonts = append(a.importedFonts, FontInfo{Path: "b.ttf"})
 	if count() != 5 {
 		t.Error("another imported font may have the missing characters")
+	}
+	a.settings.LangFonts = map[string]FontSelection{"ru": {Path: "b.ttf", ImportedGroup: true}}
+	if count() != 4 {
+		t.Errorf("advice = %q, want nothing on Russian drawn with another font", a.fontIssues())
 	}
 	for code := range catalogs {
 		for _, key := range []string{"missing", "misplaced", "uneven", "reversed", "resized", "full"} {

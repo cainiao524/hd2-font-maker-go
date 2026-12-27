@@ -15,6 +15,7 @@ import (
 
 	ot "github.com/go-text/typesetting/font/opentype"
 	"hd2font/native/internal/fontcore"
+	"hd2font/native/internal/fontlang"
 	"hd2font/native/internal/inventory"
 	"hd2font/native/internal/sfntio"
 	"hd2font/native/mygoapp"
@@ -132,6 +133,8 @@ func inspectData(ctx context.Context, data []byte, path string) (mygoapp.FontInf
 			return mygoapp.FontInfo{}, err
 		}
 		face := mygoapp.FontFace{Index: index, Name: metadata.Name, Style: faceStyle(style)}
+		support := fontlang.Describe(f.Tables, func(cp rune) bool { _, ok := metadata.Chars[cp]; return ok })
+		face.MadeFor, face.Covers = support.MadeFor, support.Covers
 		for _, axis := range axes {
 			face.Axes = append(face.Axes, mygoapp.AxisInfo{Tag: axis.Tag, Name: axis.Tag, Min: axis.Min, Default: axis.Default, Max: axis.Max})
 		}

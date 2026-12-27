@@ -77,9 +77,10 @@ type application struct {
 	openWeightDetails bool
 	modeLanguage      string
 	// Advanced panels start collapsed.
-	openSlots, openModes, openEmoji, openFaction, openEmpty, openLatinChinese bool
+	openSlots, openModes, openEmoji, openFaction, openEmpty bool
 	slotFlags                                               map[string]*bool
 	modeChoice                                              map[string]*int
+	fillChoice                                              int
 	// done keeps the completion panel until settings change; generating marks
 	// a build, as distinct from imports and scans that also set busy.
 	done        bool
@@ -522,6 +523,7 @@ func (a *application) generate() {
 	}
 	req := a.settings.BuildRequest
 	req.Languages = slices.Clone(req.Languages)
+	req.LangFonts = a.buildLangFonts()
 	req.Font.Axes = maps.Clone(req.Font.Axes)
 	req.Font.Family = slices.Clone(req.Font.Family)
 	req.Font.SelectedFiles = slices.Clone(req.Font.SelectedFiles)

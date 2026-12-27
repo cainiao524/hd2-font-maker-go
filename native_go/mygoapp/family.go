@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"hd2font/native/internal/inventory"
@@ -19,7 +20,15 @@ func styleOf(s FaceStyle) inventory.Style {
 
 // candidate returns face of the file at path as a family member.
 func candidate(path string, face FontFace) FamilyFace {
-	return FamilyFace{Path: path, FaceIndex: face.Index, Name: faceStyleName(face.Style, face.Name), Style: face.Style}
+	name := faceStyleName(face.Style, face.Name)
+	if face.Style.Family != "" && hasWeightAxis(face.Axes) {
+		name = face.Style.Family // the style is only where the axis starts, often Thin
+	}
+	return FamilyFace{Path: path, FaceIndex: face.Index, Name: name, Style: face.Style}
+}
+
+func hasWeightAxis(axes []AxisInfo) bool {
+	return slices.ContainsFunc(axes, func(axis AxisInfo) bool { return axis.Tag == "wght" })
 }
 
 func faceStyleName(s FaceStyle, fallback string) string {
@@ -99,7 +108,13 @@ func (a *application) applyFamily(members []FamilyFace) {
 	a.settings.Font.WeightFaces = nil
 	a.settings.Font.RawWeights = nil
 	// Independent body and title fonts initially follow their import order.
-	if !compatible && len(members) == 2 && members[0].Path != members[1].Path {
+	// Fonts made for different languages each serve their own instead.
+	first, second := a.memberFace(members[0]).MadeFor, ""
+	if len(members) == 2 {
+		second = a.memberFace(members[1]).MadeFor
+	}
+	languages := first != "" && second != "" && first != second
+	if !compatible && !languages && len(members) == 2 && members[0].Path != members[1].Path {
 		a.settings.Font.WeightFaces = map[int]int{400: 0, 500: 0, 700: 1}
 	}
 	a.settings.Font.SingleFontWeight = 0
@@ -224,24 +239,7 @@ func (a *application) weightRows() []weightRow {
 	return rows
 }
 
-func (a *application) memberAxes(member FamilyFace) []AxisInfo {
-	basePath := a.facesPath
-	if basePath == "" {
-		basePath = a.settings.Font.Path
-	}
-	infos := append([]FontInfo{{Path: basePath, Faces: a.faces}}, a.importedFonts...)
-	for _, info := range infos {
-		if info.Path != member.Path {
-			continue
-		}
-		for _, face := range info.Faces {
-			if face.Index == member.FaceIndex {
-				return face.Axes
-			}
-		}
-	}
-	return nil
-}
+func (a *application) memberAxes(member FamilyFace) []AxisInfo { return a.memberFace(member).Axes }
 
 // autoModName names the package after the font family unless the user named it.
 func (a *application) autoModName() string {

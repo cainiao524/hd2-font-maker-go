@@ -4,7 +4,6 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -17,10 +16,13 @@ import (
 type groupRow struct {
 	face FamilyFace
 	raw  bool
+	// adapted is "synthetic_emphasis" or "synthetic_reduction" when the face is
+	// drawn at a weight it does not have.
+	adapted string
 }
 
 func (a *application) groupFont(lang string) FontSelection {
-	if f := a.settings.LangFonts[lang]; lang != "" && f.Path != "" {
+	if f, ok := a.langFont(lang); ok {
 		return f
 	}
 	return a.settings.Font
@@ -43,8 +45,9 @@ func (a *application) groupMembers(f FontSelection) []FamilyFace {
 	return ms
 }
 
-func (a *application) groupRows(lang string) map[int]groupRow {
-	f := a.groupFont(lang)
+func (a *application) groupRows(lang string) map[int]groupRow { return a.rowsOf(a.groupFont(lang)) }
+
+func (a *application) rowsOf(f FontSelection) map[int]groupRow {
 	ms := a.groupMembers(f)
 	rows := map[int]groupRow{}
 	if len(ms) == 0 {
@@ -55,12 +58,17 @@ func (a *application) groupRows(lang string) map[int]groupRow {
 		ws[i] = uint16(m.Style.Weight)
 	}
 	for _, tier := range weightTargets {
-		i, _, _ := inventory.ResolveWeight(ws, f.WeightFaces, tier, f.SingleFontWeight, a.settings.MatchWeights, f.RawWeights[tier], len(a.memberAxes(ms[0])) > 0)
+		i, _, method := inventory.ResolveWeight(ws, f.WeightFaces, tier, f.SingleFontWeight, a.settings.MatchWeights, f.RawWeights[tier], len(a.memberAxes(ms[0])) > 0)
 		raw := f.RawWeights[tier]
 		if pin, ok := f.WeightFaces[tier]; ok && len(ms) == 1 && pin == 0 {
 			raw = true
 		}
-		rows[tier] = groupRow{ms[i], raw}
+		row := groupRow{face: ms[i], raw: raw}
+		variable := hasWeightAxis(a.memberAxes(ms[i]))
+		if method = strings.TrimPrefix(method, "family_"); !raw && !variable && strings.HasPrefix(method, "synthetic_") {
+			row.adapted = method
+		}
+		rows[tier] = row
 	}
 	return rows
 }
@@ -110,10 +118,8 @@ func (a *application) setGroupRole(lang string, title bool, member int, raw *boo
 	if !a.fontReady() {
 		return
 	}
-	tiers := []int{400, 500}
-	preview := 500
+	tiers, preview := roleTiers(title), 500
 	if title {
-		tiers = []int{700}
 		preview = 700
 	}
 	ms := a.members()
@@ -221,7 +227,7 @@ func reconcileImportedGroups(s *Settings, previous FontSelection) {
 				removed = true
 				continue
 			}
-			rows[tier] = groupRow{m, f.RawWeights[tier]}
+			rows[tier] = groupRow{face: m, raw: f.RawWeights[tier]}
 		}
 		if len(rows) == 0 {
 			delete(s.LangFonts, lang)
@@ -260,105 +266,115 @@ func (a *application) appliedGroups() []string {
 	return groups
 }
 
+// groupEditor is the font table: a row for each exported language group, with
+// the font of its body text and of its titles.
 func (a *application) groupEditor(c *ui.Context) {
-	ids, choices := []string{""}, []string{a.t("group.global")}
-	groups := a.appliedGroups()
-	for _, lang := range gameLanguages {
-		if slices.Contains(groups, lang) {
-			ids = append(ids, lang)
-			choices = append(choices, a.t("group."+lang))
-		}
-	}
-	if !slices.Contains(ids, a.groupScope) {
-		a.groupScope = ""
-	}
-	lang := a.groupScope
-	selected := choices[slices.Index(ids, lang)]
-	ui.Row(c.Key("group-picker")).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Text(c, a.t("group.editor")).FontSize(13).FontWeight(700).Shrink(0)
-		if ui.Select(c.Key("group-scope"), &selected, choices).Grow(1).MinWidth(0).Height(32).Label(a.t("group.editor") + " · " + a.t("font.apply")).Disabled(a.busy).Changed() {
-			if i := slices.Index(choices, selected); i >= 0 {
-				lang = ids[i]
-				a.groupScope = lang
-				a.openSlots, a.openWeightDetails = false, false
-				a.selectGroupPreview(lang, a.previewWeight)
-			}
-		}
-	})
-	if lang != "" {
-		if a.langPath(lang) == "" {
-			muted(c, a.t("group.inherited"), 12)
-		} else if link(c, "reset-group", a.t("group.reset")).Disabled(a.busy).Clicked() {
-			old := a.groupFont(lang)
-			delete(a.settings.LangFonts, lang)
-			a.remapLanguageBindings(lang, old, a.settings.Font)
-			a.previewSlot, a.previewGroup = "", lang
-			a.changed(true)
-		}
-	}
 	if !a.fontReady() {
 		return
 	}
-	rows := a.groupRows(lang)
-	opts := a.memberLabels()
-	ms := a.members()
-	for _, title := range []bool{false, true} {
-		tier := 500
-		label := a.t("group.body")
-		if title {
-			tier = 700
-			label = a.t("group.title")
+	var scopes []string
+	for _, lang := range gameLanguages {
+		if slices.Contains(a.appliedGroups(), lang) {
+			scopes = append(scopes, lang)
 		}
-		r := rows[tier]
-		name := r.face.Name
-		if i := slices.IndexFunc(ms, func(m FamilyFace) bool { return familyFaceID(m) == familyFaceID(r.face) }); i >= 0 {
-			name = opts[i]
-		}
-		splitBody := !title && familyFaceID(rows[400].face) != familyFaceID(r.face)
-		_, pinned := a.settings.Font.WeightFaces[tier]
-		_, pinned400 := a.settings.Font.WeightFaces[400]
-		automatic := len(ms) > 1 && (!pinned || !title && !pinned400)
-		if splitBody {
-			name = a.t("group.split")
-		} else if lang != "" && a.langPath(lang) == "" || lang == "" && automatic {
-			prefix := a.t("weight.auto")
-			if lang != "" {
-				prefix = a.t("group.global")
-			}
-			name = prefix + " · " + name
-		}
-		ui.Column(c.Key("pair-" + lang + strconv.Itoa(tier))).Gap(3).MinWidth(0).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, label).FontSize(13).FontWeight(600).Grow(1).MinWidth(0)
-				if a.settings.MatchWeights {
-					modes := []string{a.t("weight.adapt"), a.t("weight.original")}
-					mode := modes[0]
-					if r.raw {
-						mode = modes[1]
-					}
-					if !title && r.raw != rows[400].raw {
-						mode = a.t("group.split")
-					}
-					if ui.Select(c.Key("mode"), &mode, modes).Width(110).Height(27).Label(label + " · " + a.t("weight.adapt")).Disabled(a.busy).Changed() {
-						if i := slices.Index(modes, mode); i >= 0 {
-							raw := i == 1
-							a.setGroupRole(lang, title, -1, &raw)
-						}
-					}
-				}
-			})
-			if fontOptions(c.Key("source"), &name, opts).FillWidth().MinWidth(0).Height(32).Label(label + " · " + a.t("font.list")).Disabled(a.busy).Changed() {
-				if i := slices.Index(opts, name); i >= 0 {
-					a.setGroupRole(lang, title, i, nil)
-				}
+	}
+	if len(scopes) != 1 {
+		scopes = append([]string{""}, scopes...) // one choice for every language
+	}
+	languageColumn := float32(110)
+	if width, _ := c.Size(); width >= 760 {
+		languageColumn = 180 // room for the longest names
+	}
+	ui.Text(c, a.t("font.apply")).FontWeight(900).FontSize(15)
+	ui.Column(c.Key("font-table")).Gap(6).MinWidth(0).Children(func() {
+		ui.Row(c.Key("head")).Gap(6).MinWidth(0).Children(func() {
+			ui.Box(c).Width(languageColumn).Shrink(0)
+			for _, key := range []string{"group.body", "group.title"} {
+				muted(c, a.t(key), 12).Grow(1).Basis(0).MinWidth(0)
 			}
 		})
-	}
+		for _, lang := range scopes {
+			ui.Row(c.Key("row-" + lang)).Gap(6).AlignItems(ui.Start).MinWidth(0).Children(func() {
+				name := a.scopeName(lang)
+				ui.Box(c).Width(languageColumn).Shrink(0).MinHeight(32).AlignItems(ui.Center).Children(func() {
+					link(c, "preview", name).Label(name + " · " + a.t("slot.preview")).Disabled(a.busy).OnClick(func() { a.selectGroupPreview(lang, 500) })
+				})
+				a.roleCell(c, lang, false)
+				a.roleCell(c, lang, true)
+			})
+		}
+	})
+	a.advancedSection(c, "weights", a.t("weight.source"), "400 / 500 / 700", &a.openWeightDetails, func() { a.weightSources(c) })
+	a.slotSection(c)
+}
+
+func (a *application) scopeName(lang string) string {
 	if lang == "" {
-		a.advancedSection(c, "weights", a.t("weight.source"), "400 / 500 / 700", &a.openWeightDetails, func() { a.weightSources(c) })
-	} else {
-		a.slotSection(c)
+		return a.t("fill.all")
 	}
+	return a.t("group." + lang)
+}
+
+func (a *application) roleCell(c *ui.Context, lang string, title bool) {
+	tier, key, label := 500, "body", a.t("group.body")
+	if title {
+		tier, key, label = 700, "title", a.t("group.title")
+	}
+	names, ms := a.memberLabels(), a.members()
+	nameOf := func(face FamilyFace) string {
+		if i := slices.IndexFunc(ms, func(m FamilyFace) bool { return familyFaceID(m) == familyFaceID(face) }); i >= 0 {
+			return names[i]
+		}
+		return face.Name
+	}
+	rows := a.groupRows(lang)
+	row := rows[tier]
+	options := append([]string{nameOf(a.automaticRows(lang)[tier].face) + " · " + a.t("weight.auto")}, names...)
+	selected := options[0]
+	if !a.automatic(lang, title) {
+		selected = nameOf(row.face)
+	}
+	if !title && !sameRow(rows[400], row) { // set apart in the 400 / 500 / 700 section
+		selected = a.t("group.split")
+	}
+	if !slices.Contains(options, selected) {
+		options = append(options, selected)
+	}
+	modes := len(options)
+	if a.settings.MatchWeights {
+		mode := a.t("weight.original")
+		if row.raw {
+			mode = a.t("weight.adapt")
+		}
+		options = append(options, "→ "+mode)
+	}
+	ui.Column(c.Key(key)).Grow(1).Basis(0).Gap(2).MinWidth(0).Children(func() {
+		if fontOptions(c.Key("source"), &selected, options).FontSize(12).Padding(0, 8).FillWidth().MinWidth(0).Height(32).Label(a.scopeName(lang) + " · " + label).Disabled(a.busy).Changed() {
+			switch i := slices.Index(options, selected); {
+			case i == 0:
+				a.resetGroupRole(lang, title)
+			case i > 0 && i <= len(ms):
+				a.setGroupRole(lang, title, i-1, nil)
+			case i >= modes:
+				raw := !row.raw
+				a.setGroupRole(lang, title, -1, &raw)
+			}
+		}
+		// A Regular face is also thickened a little for the game's Medium text;
+		// that needs no remark.
+		if !title && rows[400].adapted == "" {
+			row.adapted = ""
+		}
+		switch {
+		case !a.settings.MatchWeights:
+		case row.raw:
+			muted(c, a.t("weight.original"), 11)
+		case row.adapted == "synthetic_emphasis":
+			muted(c, a.t("weight.synthetic"), 11)
+		case row.adapted == "synthetic_reduction":
+			muted(c, a.t("weight.synthetic_thin"), 11)
+		}
+	})
 }
 
 func (a *application) comparableSlot(lang string, tier int) (GameFont, bool) {
