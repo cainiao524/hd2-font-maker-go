@@ -36,7 +36,7 @@ func (a *application) previewForSelection() (PreviewRequest, bool) {
 		_, _, fromMain := pipeline.SlotFontBinding(a.settings.SlotBind[id])
 		own := !fromMain && a.langPath(lang) != ""
 		if own {
-			req.Font = a.settings.LangFonts[lang]
+			req.Font, _ = a.langFont(lang)
 			req.AllFamily = true
 		}
 		target, idx, raw, kept := pipeline.ResolveSlot(a.settings.SlotBind, a.settings.SlotKeep, id, f.Weight, own, req.Font.AssignedSources(), 1+len(req.Font.Family))

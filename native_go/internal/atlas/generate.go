@@ -329,8 +329,8 @@ func canvas(width, height, count int) (int, int) {
 
 // growHeight keeps the original width and lengthens the sheet until the glyphs
 // fit. The added height is not forced to a power of two. A sheet that would
-// pass maxSheetSide in height doubles its width and starts over at the
-// original height instead. No sheet is asked for past maxPixels.
+// pass maxSheetSide in height doubles its width and goes on from the same area,
+// or from the original height if that is less. No sheet is asked for past maxPixels.
 func growHeight(run func(width, height int) (*Result, error), width, height, maxPixels int) (*Result, error) {
 	if width < 1 || width > maxSheetSide {
 		return nil, fmt.Errorf("atlas width %d is not usable", width)
@@ -342,13 +342,14 @@ func growHeight(run func(width, height int) (*Result, error), width, height, max
 	var last error
 	for attempt := 0; attempt < 80; attempt++ {
 		if height > maxSheetSide || width*height > maxPixels {
-			if width*2 > maxSheetSide || width*2*start > maxPixels {
+			wider := min(start, (height+1)/2)
+			if width*2 > maxSheetSide || width*2*wider > maxPixels {
 				if width*height > maxPixels {
 					return nil, fmt.Errorf("%w (%d px wide; last error: %v)", ErrOverBudget, width, last)
 				}
 				break
 			}
-			width, height = width*2, start
+			width, height = width*2, wider
 		}
 		result, err := run(width, height)
 		if err == nil {

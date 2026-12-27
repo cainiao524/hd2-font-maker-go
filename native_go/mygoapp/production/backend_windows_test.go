@@ -446,3 +446,26 @@ func TestPreviewNativeFontFormatsAndIndependentFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestFillChoiceReachesTheBuild(t *testing.T) {
+	for _, c := range []struct {
+		fill       string
+		off, latin bool
+	}{{mygoapp.FillCJK, false, false}, {mygoapp.FillNone, true, false}, {mygoapp.FillAll, false, true}} {
+		b := testBackend(t)
+		req := request(t)
+		req.Fill = c.fill
+		b.deps.scan = func(context.Context, string, func(string)) (*inventory.Inventory, error) {
+			return &inventory.Inventory{}, nil
+		}
+		b.deps.build = func(_ context.Context, _ *inventory.Inventory, opts pipeline.Options, _ func(string)) (*pipeline.Report, error) {
+			if off := opts.FillLanguages != nil && len(opts.FillLanguages) == 0; off != c.off || opts.LatinChinese != c.latin {
+				t.Errorf("fill %q: languages %v, latin %v", c.fill, opts.FillLanguages, opts.LatinChinese)
+			}
+			return &pipeline.Report{Output: opts.OutputZIP, OfflineReadbackVerified: true}, os.WriteFile(opts.OutputZIP, []byte("zip"), 0600)
+		}
+		if _, err := b.Generate(context.Background(), req, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

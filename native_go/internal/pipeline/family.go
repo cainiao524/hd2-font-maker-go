@@ -29,7 +29,36 @@ func newWeightSource(face *inventory.Face, raw []byte, index int, weight uint16,
 	return weightSource{face: face, identity: identity, weight: weight, pixel: pixel, index: index, raw: raw, axes: axes, coords: coords}
 }
 
+func loadKey(file FontFace, coords map[string]float32) string {
+	if len(coords) == 0 {
+		coords = nil
+	}
+	return jobKey(file.Path, file.FaceIndex, coords)
+}
+
+// loadWeightSource prepares an imported face. The language groups choose from
+// the same files as the global one, so each is prepared once.
 func (s *buildState) loadWeightSource(ctx context.Context, file FontFace, coords map[string]float32) (weightSource, error) {
+	key := loadKey(file, coords)
+	s.loading.Lock()
+	src, ok := s.loaded[key]
+	s.loading.Unlock()
+	if ok {
+		return src, nil
+	}
+	src, err := s.prepareWeightSource(ctx, file, coords)
+	if err == nil {
+		s.loading.Lock()
+		if s.loaded == nil {
+			s.loaded = map[string]weightSource{}
+		}
+		s.loaded[key] = src
+		s.loading.Unlock()
+	}
+	return src, err
+}
+
+func (s *buildState) prepareWeightSource(ctx context.Context, file FontFace, coords map[string]float32) (weightSource, error) {
 	raw, err := s.readFont(ctx, file.Path)
 	if err != nil {
 		return weightSource{}, err

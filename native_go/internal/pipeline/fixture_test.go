@@ -221,6 +221,7 @@ func pipelineFixture(t *testing.T) (*inventory.Inventory, Options) {
 }
 
 type fakeOps struct {
+	limit        int // characters a merged font can hold, zero for any
 	mu           sync.Mutex
 	axes         []axis
 	preparations []map[string]float32
@@ -288,6 +289,9 @@ func (f *fakeOps) Merge(ctx context.Context, data []byte, fallbacks [][]byte) ([
 		faces = append(faces, face)
 	}
 	set := unionFaces(faces...)
+	if f.limit > 0 && len(set) > f.limit {
+		return nil, sfntio.ErrFull
+	}
 	delete(set, f.drop)
 	var chars []rune
 	for cp := range set {

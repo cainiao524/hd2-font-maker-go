@@ -275,7 +275,12 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 	opts.ReplaceIlluminate = req.ReplaceIlluminate
 	opts.ReplaceCyborg = req.ReplaceCyborg
 	opts.StripEmptyGlyphs = req.StripEmptyGlyphs
-	opts.LatinChinese = req.LatinChinese
+	switch req.Fill {
+	case mygoapp.FillNone:
+		opts.FillLanguages = []string{}
+	case mygoapp.FillAll:
+		opts.LatinChinese = true
+	}
 	opts.OutputZIP = req.OutputZIP
 	opts.BinDir = b.binDir
 	opts.WorkDir = filepath.Join(b.userData, "Work")

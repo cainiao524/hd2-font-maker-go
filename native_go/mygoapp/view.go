@@ -516,6 +516,8 @@ func (a *application) fontIssues() []string {
 		switch {
 		case issue.Group != "" && !slices.Contains(a.settings.Languages, issue.Group):
 			continue
+		case issue.Group != "" && !a.groupUses(issue.Group, a.importedFonts[0].Path):
+			continue
 		case issue.Code == "missing" && len(a.importedFonts) > 1:
 			continue // another imported file may have them
 		case issue.Code == "reversed" && a.settings.ProcessOutlines:
@@ -603,9 +605,23 @@ func (a *application) steps(c *ui.Context, cols int) {
 			a.fontStep(c)
 		})
 		a.panel(c, "panel-groups", false, func() { a.groupStep(c) })
+		// The table needs the whole width for two fonts' names in each row.
+		table := func() {
+			if a.fontReady() {
+				a.panel(c, "panel-fonts", false, func() {
+					ui.Column(c.Key("fonts-section")).Gap(10).MinWidth(0).Children(func() { a.groupEditor(c) })
+				}).ColumnSpan(-1)
+			}
+		}
+		if cols < 3 {
+			table()
+		}
 		last := a.panel(c, "panel-output", false, func() { a.outputStep(c) })
 		if cols == 2 {
 			last.ColumnSpan(-1)
+		}
+		if cols == 3 {
+			table()
 		}
 	})
 	if a.generating {
@@ -632,7 +648,7 @@ func (a *application) fontStep(c *ui.Context) {
 		if a.fontReady() {
 			state = stepDone
 		}
-		stepHead(c, "02", a.t("font.apply"), state)
+		stepHead(c, "02", a.t("section.font"), state)
 		if !a.fontReady() {
 			ui.Row(c).Gap(6).Children(func() {
 				if ui.TextInput(c.Key("font-path"), &a.fontDraft).Label(a.t("file.fonts")).Placeholder(a.t("font.supported")).Height(38).Grow(1).MinWidth(0).Disabled(a.busy).Submitted() {
@@ -679,7 +695,6 @@ func (a *application) fontStep(c *ui.Context) {
 		}
 		a.axesView(c)
 		a.styleStep(c)
-		a.groupEditor(c)
 	})
 }
 

@@ -147,7 +147,7 @@ func (p *Processor) Merge(ctx context.Context, custom []byte, fallbacks [][]byte
 			return nil, err
 		}
 		if total+m.count-1 > 65535 {
-			return nil, fmt.Errorf("full repertoire exceeds OpenType's 65535 glyph limit")
+			return nil, sfntio.ErrFull
 		}
 		mapping := map[uint32]uint32{0: 0}
 		for i := 1; i < m.count; i++ {

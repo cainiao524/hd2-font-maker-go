@@ -105,7 +105,7 @@ func (a *application) rememberUse(id string, use bool) {
 }
 
 func (a *application) languageOverridden(lang string) bool {
-	if a.langPath(lang) != "" {
+	if a.settings.LangFonts[lang].Path != "" {
 		return true
 	}
 	for _, row := range languageSlots(lang) {
@@ -149,34 +149,6 @@ func (a *application) slotSummary() string {
 	}
 }
 
-func (a *application) modeSummary() string {
-	var modes []string
-	for _, lang := range []string{"sc", "tc", "jp", "ko"} {
-		if slices.Contains(a.settings.Languages, lang) {
-			modes = append(modes, a.effectiveMode(lang))
-		}
-	}
-	if len(modes) == 0 {
-		return a.t("adv.off")
-	}
-	same := true
-	for _, mode := range modes[1:] {
-		if mode != modes[0] {
-			same = false
-		}
-	}
-	if same {
-		return a.t("mode.short." + modes[0])
-	}
-	n := 0
-	for _, mode := range modes {
-		if mode == "complete" {
-			n++
-		}
-	}
-	return a.t("adv.summary.custom", "count", itoa(n))
-}
-
 func (a *application) advancedSection(c *ui.Context, key, title, summary string, open *bool, body func()) {
 	ui.Column(c.Key("section-" + key)).Gap(0).Children(func() {
 		parts := ui.CollapsibleBase(c, open)
@@ -205,19 +177,7 @@ func (a *application) modeButtons(c *ui.Context, lang string) {
 	}
 	choice := a.modePtr(lang)
 	labels := []string{a.t("mode.short.append"), a.t("mode.short.complete")}
-	parts := ui.SegmentedBase(c.Key("mode-"+lang), choice, len(labels))
-	parts.Track.FillWidth().MinHeight(44).Gap(6).Padding(0).Label(a.t("group."+lang) + " " + a.t("adv.modes")).Disabled(a.busy).Children(func() {
-		for i, label := range labels {
-			fill, line, ink, weight := cChip, cFieldLine, cText, 600
-			if i == *choice {
-				fill, line, ink, weight = cYellow, cYellow, cGround, 800
-			}
-			parts.Segment(i).Grow(1).MinHeight(44).Padding(8, 10).Background(fill).Border(2, line).Children(func() {
-				ui.Text(c, label).FontSize(14).FontWeight(weight).TextColor(ink).SingleLine()
-			})
-		}
-	})
-	if parts.Track.Changed() {
+	if a.segments(c, "mode-"+lang, a.t("group."+lang)+" "+a.t("adv.modes"), choice, labels) {
 		picked := atlasModeOrder[*choice]
 		if a.settings.AtlasModes == nil {
 			a.settings.AtlasModes = map[string]string{}
@@ -232,30 +192,67 @@ func (a *application) modeButtons(c *ui.Context, lang string) {
 	muted(c, a.t("mode.note."+lang), 11)
 }
 
-func (a *application) slotSection(c *ui.Context) {
-	lang := a.groupScope
-	if lang == "" {
-		return
+var fillOrder = []string{FillNone, FillCJK, FillAll}
+
+func (a *application) fillLabels() []string {
+	return []string{a.t("adv.off"), a.t("fill.cjk"), a.t("fill.all")}
+}
+
+// fillButtons choose which UI sheets get the font's everyday characters of
+// other languages.
+func (a *application) fillButtons(c *ui.Context) {
+	a.fillChoice = max(slices.Index(fillOrder, a.settings.Fill), 0)
+	if a.segments(c, "fill", a.t("adv.fill"), &a.fillChoice, a.fillLabels()) {
+		a.settings.Fill = fillOrder[a.fillChoice]
+		a.changed(false)
 	}
+	muted(c, a.t([]string{"fill.note.none", "fill.note.cjk", "fill.note.all"}[a.fillChoice]), 12)
+}
+
+// segments is a row of buttons of which one is picked. It reports a new pick.
+func (a *application) segments(c *ui.Context, key, title string, choice *int, labels []string) bool {
+	parts := ui.SegmentedBase(c.Key(key), choice, len(labels))
+	parts.Track.FillWidth().MinHeight(44).Gap(6).Padding(0).Label(title).Disabled(a.busy).Children(func() {
+		for i, label := range labels {
+			fill, line, ink, weight := cChip, cFieldLine, cText, 600
+			if i == *choice {
+				fill, line, ink, weight = cYellow, cYellow, cGround, 800
+			}
+			parts.Segment(i).Grow(1).MinHeight(44).Padding(8, 10).Background(fill).Border(2, line).Children(func() {
+				ui.Text(c, label).FontSize(14).FontWeight(weight).TextColor(ink).SingleLine()
+			})
+		}
+	})
+	return parts.Track.Changed()
+}
+
+func (a *application) slotSection(c *ui.Context) {
 	overrides := 0
-	for _, row := range languageSlots(lang) {
-		if v := a.settings.SlotBind[row.id]; a.slotIsKeep(row.id) || v != "" && v != "auto" {
-			overrides++
+	for _, lang := range a.appliedGroups() {
+		for _, row := range languageSlots(lang) {
+			if v := a.settings.SlotBind[row.id]; a.slotIsKeep(row.id) || v != "" && v != "auto" {
+				overrides++
+			}
 		}
 	}
 	summary := a.t("lang.inherit")
 	if overrides > 0 {
 		summary = a.t("adv.summary.custom", "count", itoa(overrides))
 	}
-	a.advancedSection(c, "slots-"+lang, a.t("adv.slots"), summary, &a.openSlots, func() {
-		for _, row := range languageSlots(lang) {
+	a.advancedSection(c, "slots", a.t("adv.slots"), summary, &a.openSlots, func() {
+		for _, row := range languageSlots(a.editorLanguage(c, "slots", gameLanguages, &a.groupScope, nil)) {
 			a.slotPicker(c, row)
 		}
 	})
 }
 
 func (a *application) advancedPanels(c *ui.Context) {
-	a.advancedSection(c, "modes", a.t("adv.modes"), a.modeSummary(), &a.openModes, func() {
+	fill := a.fillLabels()[max(slices.Index(fillOrder, a.settings.Fill), 0)]
+	a.advancedSection(c, "modes", a.t("adv.fill"), fill, &a.openModes, func() {
+		a.fillButtons(c)
+		if !slices.ContainsFunc(a.settings.Languages, func(lang string) bool { return lang != "latin" && lang != "ru" }) {
+			return
+		}
 		lang := a.editorLanguage(c, "modes", []string{"sc", "tc", "jp", "ko"}, &a.modeLanguage, nil)
 		if lang != "" {
 			a.modeButtons(c, lang)
@@ -286,9 +283,6 @@ func (a *application) advancedPanels(c *ui.Context) {
 		a.switchRow(c, "illuminate", &a.settings.ReplaceIlluminate, "IlluminateScript1", a.t("faction.note"), false)
 		a.switchRow(c, "cyborg", &a.settings.ReplaceCyborg, "cyborgstyle", a.t("faction.note"), false)
 	})
-	a.advancedSection(c, "latin-chinese", a.t("adv.latinChinese"), a.onOff(a.settings.LatinChinese), &a.openLatinChinese, func() {
-		a.switchRow(c, "latin-chinese", &a.settings.LatinChinese, a.t("latinChinese.toggle"), a.t("latinChinese.note"), false)
-	})
 	a.advancedSection(c, "empty", a.t("adv.empty"), a.onOff(a.settings.StripEmptyGlyphs), &a.openEmpty, func() {
 		a.switchRow(c, "strip-empty", &a.settings.StripEmptyGlyphs, a.t("empty.toggle"), a.t("empty.note"), false)
 	})
@@ -298,7 +292,7 @@ func (a *application) advancedPanels(c *ui.Context) {
 func (a *application) editorLanguage(c *ui.Context, section string, candidates []string, focus *string, marked func(string) bool) string {
 	var ids, labels []string
 	for _, lang := range candidates {
-		if !slices.Contains(a.settings.Languages, lang) {
+		if !slices.Contains(a.appliedGroups(), lang) {
 			continue
 		}
 		ids = append(ids, lang)
@@ -315,7 +309,8 @@ func (a *application) editorLanguage(c *ui.Context, section string, candidates [
 	}
 	i := slices.Index(ids, *focus)
 	if i < 0 {
-		i = 0
+		// Prefer a group the user chose to one that only comes with it.
+		i = max(0, slices.IndexFunc(ids, func(id string) bool { return slices.Contains(a.settings.Languages, id) }))
 		*focus = ids[i]
 	}
 	if len(ids) == 1 {
@@ -340,10 +335,8 @@ func (a *application) slotIsKeep(id string) bool {
 }
 
 func (a *application) langPath(lang string) string {
-	if a.settings.LangFonts == nil {
-		return ""
-	}
-	return a.settings.LangFonts[lang].Path
+	f, _ := a.langFont(lang)
+	return f.Path
 }
 
 func (a *application) slotSourceLabel(id string) string {
@@ -390,7 +383,7 @@ func (a *application) slotSourceLabel(id string) string {
 	if member >= 0 {
 		font := a.settings.Font
 		if own {
-			font = a.settings.LangFonts[lang]
+			font, _ = a.langFont(lang)
 		}
 		name := filepath.Base(font.Path)
 		if !own && a.sourceFace.Name != "" {
@@ -434,7 +427,7 @@ func (a *application) slotSourceLabel(id string) string {
 		return a.t("slot.use")
 	}
 	if own {
-		if a.settings.LangFonts[lang].ImportedGroup {
+		if f, _ := a.langFont(lang); f.ImportedGroup {
 			r := a.groupRows(lang)[tier]
 			return a.tierName(tier) + " · " + r.face.Name
 		}

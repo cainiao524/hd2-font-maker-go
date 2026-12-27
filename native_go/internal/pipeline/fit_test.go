@@ -50,7 +50,7 @@ func TestOtherLanguagesFillOnlyTheChosenSheets(t *testing.T) {
 		group string
 		want  int
 	}{
-		{nil, "sc", 4}, {nil, "jp", 4}, {nil, "ko", 4}, {nil, "tc", 0}, {nil, "latin", 0}, {nil, "ru", 0},
+		{nil, "sc", 4}, {nil, "jp", 4}, {nil, "ko", 4}, {nil, "tc", 4}, {nil, "latin", 0}, {nil, "ru", 0},
 		{[]string{}, "sc", 0}, {[]string{"tc"}, "tc", 4}, {[]string{"tc"}, "sc", 0}, {[]string{"latin"}, "latin", 0},
 	} {
 		s := &buildState{base: face, sources: []weightSource{{face: face}}, options: Options{FillLanguages: c.fill}}

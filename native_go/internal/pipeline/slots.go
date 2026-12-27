@@ -165,13 +165,23 @@ func (s *buildState) atlasMode(group string) string {
 // Select custom coverage for this sheet, rather than assuming every slot in
 // the archive uses the language group. A directly assigned imported face may
 // supply characters absent from that group's body/title pair.
-func (s *buildState) slotSources(archive string, original *inventory.Face) []weightSource {
+func (s *buildState) slotSources(archive string, original *inventory.Face) []*inventory.Face {
 	id := s.slotID(archive, original)
 	group := slotGroup(archive, original)
-	if _, _, direct := SlotFontBinding(s.options.SlotBind[id]); !direct && len(s.langSources[group]) > 0 {
-		return s.langSources[group]
+	sources := s.sources
+	_, _, direct := SlotFontBinding(s.options.SlotBind[id])
+	own := !direct && len(s.langSources[group]) > 0
+	if own {
+		sources = s.langSources[group]
 	}
-	return s.sources
+	var faces []*inventory.Face
+	for _, src := range sources {
+		faces = append(faces, src.face)
+	}
+	if own {
+		faces = append(faces, s.slotFallbacks[archive+"/"+original.Digest]...) // with what the other fonts lend
+	}
+	return faces
 }
 
 func (s *buildState) cjkExtraKeys(use inventory.AtlasSelection, have []uint32) []uint32 {
@@ -195,10 +205,7 @@ func (s *buildState) cjkExtraKeys(use inventory.AtlasSelection, have []uint32) [
 		present[uint32(cp)] = true
 		extra = append(extra, uint32(cp))
 	}
-	var selected []*inventory.Face
-	for _, src := range s.slotSources(use.Archive, use.Template) {
-		selected = append(selected, src.face)
-	}
+	selected := s.slotSources(use.Archive, use.Template)
 	chars := unionFaces(selected...)
 	// Append takes only the custom font's characters inside the language's
 	// standard set, so a full CJK font still fits the original sheet width.
@@ -225,8 +232,8 @@ func (s *buildState) cjkExtraKeys(use inventory.AtlasSelection, have []uint32) [
 }
 
 // DefaultFillLanguages are the languages filled unless a build says otherwise.
-// Traditional Chinese keeps to its own set, the widest of the four on its own.
-var DefaultFillLanguages = []string{"sc", "jp", "ko"}
+// Traditional Chinese needs it too: MDL3 and many mods write only Simplified.
+var DefaultFillLanguages = []string{"sc", "tc", "jp", "ko"}
 
 func isCJKGroup(group string) bool {
 	return group == "sc" || group == "tc" || group == "jp" || group == "ko"
@@ -248,10 +255,7 @@ func (s *buildState) otherLanguageKeys(use inventory.AtlasSelection, have, wante
 	for _, cp := range have {
 		present[cp] = true
 	}
-	var faces []*inventory.Face
-	for _, src := range s.slotSources(use.Archive, use.Template) {
-		faces = append(faces, src.face)
-	}
+	faces := s.slotSources(use.Archive, use.Template)
 	if len(faces) == 0 {
 		return nil
 	}

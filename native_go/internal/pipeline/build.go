@@ -48,6 +48,9 @@ type buildState struct {
 	family        []*inventory.Face // base first, then the prepared Options.Family faces
 	sources       []weightSource
 	langSources   map[string][]weightSource
+	loaded        map[string]weightSource // by loadKey
+	lent          map[string]*inventory.Face
+	loading       sync.Mutex // guards loaded and lent
 	langFace      map[string]*inventory.Face
 	slotStyled    map[string]*inventory.Face
 	slotFallbacks map[string][]*inventory.Face
@@ -166,6 +169,7 @@ func build(ctx context.Context, inv *inventory.Inventory, ops fontOps, options O
 		return nil, err
 	}
 	s.sources = []weightSource{newWeightSource(s.base, raw, options.FaceIndex, sourceFace.Weight, pixelGrid, axes, options.Axes)}
+	s.loaded = map[string]weightSource{loadKey(FontFace{options.FontPath, options.FaceIndex}, options.Axes): s.sources[0]}
 	if len(options.Family) > 0 && (options.AssignedSources || NeedsSlotMembers(options.SlotBind, options.SlotKeep, options.Languages) || (len(axes) == 0 && options.MatchWeights)) {
 		if err = s.prepareFamily(); err != nil {
 			return nil, err

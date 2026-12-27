@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -140,8 +141,8 @@ func (s *buildState) styles() error {
 	for i, original := range s.templates {
 		r := requests[i]
 		digest := s.fallbackKey(original, s.styled[original.Digest])
-		if len(s.family) < 2 || prefixed[digest] {
-			continue
+		if len(s.family) < 2 || prefixed[digest] || isCJKGroup(original.Group) && len(s.langSources[original.Group]) > 0 {
+			continue // a language with its own fonts borrows from the others in applyLanguageSlots
 		}
 		prefixed[digest] = true
 		s.fallbacks[digest] = append(familyFallbacks(s.family, r.plan.source.face, r.weight), s.fallbacks[digest]...)
@@ -179,12 +180,15 @@ func (s *buildState) fonts() error {
 			i = len(mergeJobs)
 			mergeIDs[key] = i
 			mergeJobs = append(mergeJobs, func(ctx context.Context) (mergeResult, error) {
-				parts := make([][]byte, len(fallbacks))
-				for i, f := range fallbacks {
-					parts[i] = f.Data
+				game := slices.DeleteFunc(slices.Clone(fallbacks), func(f *inventory.Face) bool { return slices.Contains(s.family, f) })
+				lists := []func() ([]*inventory.Face, error){func() ([]*inventory.Face, error) { return fallbacks, nil }}
+				if len(game) < len(fallbacks) {
+					lists = append(lists, func() ([]*inventory.Face, error) {
+						lent, err := s.lend(ctx, []*inventory.Face{custom}, original, int(original.Weight))
+						return append(lent, game...), err
+					}, func() ([]*inventory.Face, error) { return game, nil })
 				}
-				required := unionFaces(append([]*inventory.Face{custom}, fallbacks...)...)
-				data, err := s.ops.Merge(ctx, custom.Data, parts)
+				data, required, err := s.mergeFirst(ctx, custom, lists...)
 				if err != nil {
 					return mergeResult{}, err
 				}

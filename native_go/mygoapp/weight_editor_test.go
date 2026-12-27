@@ -46,9 +46,8 @@ func TestLanguageEditorBrowsesOneGroupWithoutChangingScope(t *testing.T) {
 	// Exercise the editor selector separately from the identically named
 	// export-scope checkboxes.
 	panel := ui.NewTester(func(c *ui.Context) { a.groupEditor(c); a.advancedPanels(c) }, 540, 1450)
-	clickEditor(t, panel, "应用到 · 字体应用")
+	clickEditor(t, panel, "字重槽位 · 编辑语言")
 	clickEditor(t, panel, "日语")
-	clickEditor(t, panel, "字重槽位")
 	if !panel.HasText("MOT-Folk Pro B") || panel.HasText("XiangHe SC Bold") || !slices.Equal(a.settings.Languages, gameLanguages) {
 		t.Fatal("browsing edited scope or showed another group")
 	}
@@ -57,9 +56,8 @@ func TestLanguageEditorBrowsesOneGroupWithoutChangingScope(t *testing.T) {
 	if a.settings.SlotBind["jp.bold"] != "500" || !a.settings.SlotKeep["sc.bold"] || a.slotSummary() != "2 组单独设置" {
 		t.Fatal("change touched the wrong group")
 	}
-	clickEditor(t, panel, "应用到 · 字体应用")
+	clickEditor(t, panel, "字重槽位 · 编辑语言")
 	clickEditor(t, panel, "简体中文")
-	clickEditor(t, panel, "字重槽位")
 	clickEditor(t, panel, "标题 · XiangHe SC Bold · 字重槽位")
 	clickEditor(t, panel, "自动")
 	if a.slotIsKeep("sc.bold") || !maps.Equal(a.settings.SlotBind, map[string]string{"jp.bold": "500"}) {
@@ -67,11 +65,8 @@ func TestLanguageEditorBrowsesOneGroupWithoutChangingScope(t *testing.T) {
 	}
 	a.settings.Languages = []string{"ko"}
 	panel.Frame()
-	clickEditor(t, panel, "应用到 · 字体应用")
-	clickEditor(t, panel, "韩语")
-	clickEditor(t, panel, "字重槽位")
 	if !panel.HasText("Yoon Gothic 730") || !panel.HasText("按原版字体字重") || panel.HasText("MOT-Folk Pro B") || a.groupScope != "ko" {
-		t.Fatal("editor did not follow remaining enabled group")
+		t.Fatal("editor did not follow remaining enabled group", a.groupScope, panel.Texts())
 	}
 	a.settings.Languages = nil
 	panel.Frame()
@@ -81,7 +76,7 @@ func TestLanguageEditorBrowsesOneGroupWithoutChangingScope(t *testing.T) {
 	a.settings.Languages = []string{"sc", "jp"}
 	a.groupScope = "sc"
 	panel.Frame()
-	clickEditor(t, panel, "补字模式")
+	clickEditor(t, panel, "按字体补字")
 	clickEditor(t, panel, "补字模式 · 编辑语言")
 	clickEditor(t, panel, "日语")
 	clickEditor(t, panel, "补全")
