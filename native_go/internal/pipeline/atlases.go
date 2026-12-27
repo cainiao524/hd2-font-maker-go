@@ -380,14 +380,14 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		if extra := s.cjkExtraKeys(use, keys); len(extra) > 0 {
 			keys = mergeKeyList(keys, extra)
 		}
-		// Names and mod texts come in any language. The sheet's own characters
-		// go first, then both Chinese scripts, then everyday ones of the rest.
+		// Names and mod texts come in any language.
 		optional := missingKeys(base, keys)
 		for _, wanted := range [][]uint32{chineseUI, everyday} {
 			extra := s.otherLanguageKeys(use, keys, wanted)
 			optional = append(optional, extra...)
 			keys = mergeKeyList(keys, extra)
 		}
+		commonFirst(optional, chineseUI)
 		sources := effectiveSources(custom, original, keys)
 		imported := userFaces(custom, family)
 		if use.Group == "latin" {
@@ -613,6 +613,22 @@ func missingKeys(have, wanted []uint32) []uint32 {
 		}
 	}
 	return out
+}
+
+// commonFirst moves rare hanzi to the end of the characters a sheet may leave
+// out. The sets are in code point order, which puts all of Hangul last.
+func commonFirst(optional, chineseUI []uint32) {
+	game := make(map[uint32]bool, len(chineseUI))
+	for _, cp := range chineseUI {
+		game[cp] = true
+	}
+	rarity := func(cp uint32) int {
+		if game[cp] {
+			return 0
+		}
+		return coverage.Rarity(rune(cp))
+	}
+	slices.SortStableFunc(optional, func(a, b uint32) int { return rarity(a) - rarity(b) })
 }
 
 // drawnKeys are the wanted characters the table lacks that the imported face

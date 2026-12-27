@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"slices"
 	"sort"
+	"unicode"
 	"unicode/utf8"
 
 	_ "embed"
@@ -76,6 +77,20 @@ func Everyday() []rune { return append([]rune(nil), everyday...) }
 // EverydayHanzi is the most common level of hanzi in each script: Big5, GB2312
 // and JIS X 0208 level 1.
 func EverydayHanzi() []rune { return append([]rune(nil), everydayHanzi...) }
+
+// Rarity ranks a character by how soon a sheet that is full may do without it:
+// 0 for the common hanzi of each script and everything that is not a hanzi,
+// 1 for the less common hanzi of GB2312, and 2 for the rest.
+func Rarity(cp rune) int {
+	in := func(set []rune) bool { _, ok := slices.BinarySearch(set, cp); return ok }
+	switch {
+	case cp < 0x3400, !unicode.Is(unicode.Han, cp), in(everydayHanzi): // 〇 is a symbol here
+		return 0
+	case in(gbHan):
+		return 1
+	}
+	return 2
+}
 
 // GB2312CommonHanzi is the 3,755 level-1 hanzi of GB2312.
 func GB2312CommonHanzi() []rune { return eucRows(simplifiedchinese.GBK, 0xB0, 0xD7) }
