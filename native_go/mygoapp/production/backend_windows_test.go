@@ -455,10 +455,14 @@ func TestFillChoiceReachesTheBuild(t *testing.T) {
 		b := testBackend(t)
 		req := request(t)
 		req.Fill = c.fill
+		req.CompressAtlas = c.fill != mygoapp.FillCJK
 		b.deps.scan = func(context.Context, string, func(string)) (*inventory.Inventory, error) {
 			return &inventory.Inventory{}, nil
 		}
 		b.deps.build = func(_ context.Context, _ *inventory.Inventory, opts pipeline.Options, _ func(string)) (*pipeline.Report, error) {
+			if opts.CompressAtlas != req.CompressAtlas {
+				t.Errorf("fill %q: CompressAtlas = %v", c.fill, opts.CompressAtlas)
+			}
 			if off := opts.FillLanguages != nil && len(opts.FillLanguages) == 0; off != c.off || opts.LatinChinese != c.latin {
 				t.Errorf("fill %q: languages %v, latin %v", c.fill, opts.FillLanguages, opts.LatinChinese)
 			}

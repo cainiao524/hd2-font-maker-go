@@ -162,18 +162,19 @@ func (s *buildState) atlasMode(group string) string {
 	return "append"
 }
 
-// Select custom coverage for this sheet, rather than assuming every slot in
-// the archive uses the language group. A directly assigned imported face may
-// supply characters absent from that group's body/title pair.
-func (s *buildState) slotSources(archive string, original *inventory.Face) []*inventory.Face {
+// A direct assignment chooses from the main imports even when the language
+// has its own body and title fonts.
+func (s *buildState) slotImports(archive string, original *inventory.Face) ([]weightSource, bool) {
 	id := s.slotID(archive, original)
 	group := slotGroup(archive, original)
-	sources := s.sources
-	_, _, direct := SlotFontBinding(s.options.SlotBind[id])
-	own := !direct && len(s.langSources[group]) > 0
-	if own {
-		sources = s.langSources[group]
+	if _, _, direct := SlotFontBinding(s.options.SlotBind[id]); !direct && len(s.langSources[group]) > 0 {
+		return s.langSources[group], true
 	}
+	return s.sources, false
+}
+
+func (s *buildState) slotSources(archive string, original *inventory.Face) []*inventory.Face {
+	sources, own := s.slotImports(archive, original)
 	var faces []*inventory.Face
 	for _, src := range sources {
 		faces = append(faces, src.face)
@@ -239,16 +240,20 @@ func isCJKGroup(group string) bool {
 	return group == "sc" || group == "tc" || group == "jp" || group == "ko"
 }
 
+func (s *buildState) fills(group string) bool {
+	fill := s.options.FillLanguages
+	if fill == nil {
+		fill = DefaultFillLanguages
+	}
+	return s.base != nil && isCJKGroup(group) && slices.Contains(fill, group)
+}
+
 // otherLanguageKeys are the wanted characters that a CJK sheet lacks and the
 // imported font draws. Player names and mod texts come in any language whatever
 // the interface's, and the game draws a character its sheet lacks as a question
 // mark.
 func (s *buildState) otherLanguageKeys(use inventory.AtlasSelection, have, wanted []uint32) []uint32 {
-	fill := s.options.FillLanguages
-	if fill == nil {
-		fill = DefaultFillLanguages
-	}
-	if s.base == nil || !isCJKGroup(use.Group) || !slices.Contains(fill, use.Group) {
+	if !s.fills(use.Group) {
 		return nil
 	}
 	present := make(map[uint32]bool, len(have))

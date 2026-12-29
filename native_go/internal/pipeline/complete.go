@@ -20,8 +20,7 @@ const (
 	scRegularTable = 0xfbb35bee675f2295
 )
 
-// originalAtlasSize is the shipping sheet's own width and height. The new sheet
-// keeps that width exactly and only grows taller.
+// originalAtlasSize is the shipping sheet's own width and height.
 func originalAtlasSize(tex *inventory.Resource) (width, height int, err error) {
 	width, height, ok := atlas.TextureSize(tex.Payload)
 	if !ok {

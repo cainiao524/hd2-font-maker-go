@@ -207,6 +207,18 @@ func (a *application) fillButtons(c *ui.Context) {
 		a.changed(false)
 	}
 	muted(c, a.t([]string{"fill.note.none", "fill.note.cjk", "fill.note.all"}[a.fillChoice]), 12)
+
+	title := a.t("bc7.title")
+	ui.Text(c, title).FontSize(14).FontWeight(700).TextColor(cText)
+	a.compressionChoice = 0
+	if a.settings.CompressAtlas {
+		a.compressionChoice = 1
+	}
+	if a.segments(c, "bc7", title, &a.compressionChoice, []string{a.t("adv.off"), a.t("adv.on")}) {
+		a.settings.CompressAtlas = a.compressionChoice == 1
+		a.changed(false)
+	}
+	muted(c, a.t([]string{"bc7.note.off", "bc7.note.on"}[a.compressionChoice]), 12)
 }
 
 // segments is a row of buttons of which one is picked. It reports a new pick.

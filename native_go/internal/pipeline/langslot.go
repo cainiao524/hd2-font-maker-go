@@ -312,7 +312,7 @@ func (s *buildState) overrideSlot(ctx context.Context, archive string, original 
 	siblings := familyFallbacks(family, plan.source.face, target)
 	var lent []*inventory.Face
 	if own {
-		if lent, err = s.lend(ctx, family, original, target); err != nil {
+		if lent, err = s.lend(ctx, family, original, target, nil); err != nil {
 			return result, err
 		}
 	}
@@ -330,7 +330,7 @@ func (s *buildState) overrideSlot(ctx context.Context, archive string, original 
 			if own {
 				return slices.Concat(siblings, game), nil
 			}
-			lent, err := s.lend(ctx, []*inventory.Face{plan.source.face}, original, target)
+			lent, err := s.lend(ctx, []*inventory.Face{plan.source.face}, original, target, nil)
 			return append(lent, game...), err
 		},
 		func() ([]*inventory.Face, error) { return game, nil })

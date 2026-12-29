@@ -128,7 +128,8 @@ type BuildRequest struct {
 	ReplaceCyborg     bool                     `json:"replace_cyborg,omitempty"`
 	StripEmptyGlyphs  bool                     `json:"strip_empty_glyphs,omitempty"`
 	// Fill is which UI sheets get everyday characters of other languages.
-	Fill string `json:"fill,omitempty"`
+	Fill          string `json:"fill,omitempty"`
+	CompressAtlas bool   `json:"compress_atlas,omitempty"`
 }
 
 // The choices of BuildRequest.Fill: the four CJK sheets, no sheet, or the Latin

@@ -29,6 +29,7 @@
 
 | 版本 | 主要改动 |
 | --- | --- |
+| [2.2.12-test1](VALIDATION-2.2.12-test1.zh-CN.txt) | BC7 高压缩图集与图集上限实测 |
 | [2.2.10-test1](VALIDATION-2.2.10-test1.zh-CN.txt) | 大字库导出与 CID 字体映射校验 |
 | [2.2.8-single.1](VALIDATION-2.2.8-single.1.zh-CN.txt) | 单文件构建与独立运行 |
 | [2.2.8-preview.5](VALIDATION-2.2.8-preview.5.zh-CN.txt) | 全局或按语言配置正文和标题 |

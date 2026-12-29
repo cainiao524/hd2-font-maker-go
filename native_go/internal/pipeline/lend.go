@@ -3,9 +3,12 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sort"
+	"unicode"
 
+	"hd2font/native/internal/atlas"
 	"hd2font/native/internal/coverage"
 	"hd2font/native/internal/inventory"
 	"hd2font/native/internal/sfntio"
@@ -34,13 +37,15 @@ func (s *buildState) lendable() (map[rune]bool, error) {
 	return out, nil
 }
 
-// lend returns what the other imported fonts add to own, the faces a slot
-// already draws with: each lendable character own lacks, once, from the font
-// nearest in weight, then in import order. The pieces are styled for target and
-// fitted to original like the slot's own font.
-func (s *buildState) lend(ctx context.Context, own []*inventory.Face, original *inventory.Face, target int) ([]*inventory.Face, error) {
+// lend uses the runtime set unless a sheet requests more characters. Keep
+// the everyday glyphs in each wider piece for FitToGame to measure.
+func (s *buildState) lend(ctx context.Context, own []*inventory.Face, original *inventory.Face, target int, extra map[rune]bool) ([]*inventory.Face, error) {
+	imports := s.sources
+	if extra != nil {
+		imports = s.sheetImports()
+	}
 	var others []weightSource
-	for _, src := range s.sources {
+	for _, src := range imports {
 		if !slices.ContainsFunc(own, func(face *inventory.Face) bool { return face.Digest == src.face.Digest }) {
 			others = append(others, src)
 		}
@@ -55,6 +60,7 @@ func (s *buildState) lend(ctx context.Context, own []*inventory.Face, original *
 	if err != nil {
 		return nil, err
 	}
+	maps.Copy(wanted, extra)
 	for cp := range wanted {
 		if slices.ContainsFunc(own, func(face *inventory.Face) bool { return faceDraws(face, cp) }) {
 			delete(wanted, cp)
@@ -63,13 +69,20 @@ func (s *buildState) lend(ctx context.Context, own []*inventory.Face, original *
 	var out []*inventory.Face
 	for _, src := range others {
 		var chars []rune
+		var added map[rune]struct{}
+		if extra != nil {
+			added = make(map[rune]struct{})
+		}
 		for cp := range wanted {
 			if faceDraws(src.face, cp) {
 				chars = append(chars, cp)
+				if extra[cp] {
+					added[cp] = struct{}{}
+				}
 				delete(wanted, cp)
 			}
 		}
-		if len(chars) == 0 {
+		if len(chars) == 0 || extra != nil && len(added) == 0 {
 			continue
 		}
 		slices.Sort(chars)
@@ -77,9 +90,83 @@ func (s *buildState) lend(ctx context.Context, own []*inventory.Face, original *
 		if err != nil {
 			return nil, err
 		}
+		if extra != nil {
+			// The sizing samples must not take over existing assignments.
+			piece := *face
+			piece.Chars = added
+			face = &piece
+		}
 		out = append(out, face)
 	}
 	return out, nil
+}
+
+// Language-specific imports may also lend to other sheets. Keep tie breaks
+// stable when several faces are equally close to the requested weight.
+func (s *buildState) sheetImports() []weightSource {
+	imports := slices.Clone(s.sources)
+	for _, lang := range slices.Sorted(maps.Keys(s.langSources)) {
+		imports = append(imports, s.langSources[lang]...)
+	}
+	return imports
+}
+
+// Reserve space for the original keys and all the slot's own characters
+// before preparing any additional borrowed outlines.
+func (s *buildState) extendSheet(use inventory.AtlasSelection, keys []uint32, fallbacks []*inventory.Face) ([]uint32, []*inventory.Face, error) {
+	group, language := s.slotImports(use.Archive, use.Template)
+	extra, split := sheetKeys(keys, group, s.sheetImports())
+	room := max(0, atlas.BC7LendLimit-len(keys)-split)
+	extra = extra[:min(len(extra), split+room)]
+	wanted := make(map[rune]bool, len(extra)-split)
+	for _, cp := range extra[split:] {
+		// A runtime piece can already contain characters beyond this
+		// sheet's everyday list. Reuse those without preparing them again.
+		if !slices.ContainsFunc(fallbacks, func(face *inventory.Face) bool { return faceDraws(face, rune(cp)) }) {
+			wanted[rune(cp)] = true
+		}
+	}
+	if len(wanted) == 0 {
+		return extra, nil, nil
+	}
+	slot := s.slotID(use.Archive, use.Template)
+	target, _, _, _ := ResolveSlot(s.options.SlotBind, s.options.SlotKeep, slot, int(use.Template.Weight),
+		language, len(s.sources) > 1 && s.options.AssignedSources, len(group))
+	var own []*inventory.Face
+	for _, src := range group {
+		own = append(own, src.face)
+	}
+	lent, err := s.lend(s.ctx, own, use.Template, target, wanted)
+	return extra, lent, err
+}
+
+// sheetKeys extends the existing priority list one tier at a time. Numeric
+// order puts the BMP before supplementary planes within each tier.
+func sheetKeys(wanted []uint32, own, others []weightSource) (extra []uint32, ownCount int) {
+	seen := make(map[uint32]bool, len(wanted))
+	for _, cp := range wanted {
+		seen[cp] = true
+	}
+	add := func(group []weightSource) {
+		start := len(extra)
+		for _, source := range group {
+			face := source.face
+			blank := emptyIDs(face)
+			for cp := range face.Chars {
+				// IsGraphic excludes private use. Even spaces need ink here.
+				if seen[uint32(cp)] || !unicode.IsGraphic(cp) || blank[face.Cmap[cp]] {
+					continue
+				}
+				seen[uint32(cp)] = true
+				extra = append(extra, uint32(cp))
+			}
+		}
+		slices.Sort(extra[start:])
+	}
+	add(own)
+	ownCount = len(extra)
+	add(others)
+	return extra, ownCount
 }
 
 // distanceTo is how far from target the source's nearest own weight is.

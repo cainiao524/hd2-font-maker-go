@@ -275,6 +275,7 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 	opts.ReplaceIlluminate = req.ReplaceIlluminate
 	opts.ReplaceCyborg = req.ReplaceCyborg
 	opts.StripEmptyGlyphs = req.StripEmptyGlyphs
+	opts.CompressAtlas = req.CompressAtlas
 	switch req.Fill {
 	case mygoapp.FillNone:
 		opts.FillLanguages = []string{}

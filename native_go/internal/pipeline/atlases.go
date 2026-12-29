@@ -31,6 +31,7 @@ type atlasJob struct {
 	width     int
 	height    int
 	maxHeight int
+	bc7       bool
 }
 
 type atlasOutput struct {
@@ -371,10 +372,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		} else {
 			fallbacks = familyFallbacks(family, custom, int(use.Template.Weight))
 		}
-		original = append(fallbacks, original...)
-		if s.atlasMode(use.Group) == "complete" {
-			original = append(original, s.fallbackChain(original)...)
-		}
+		bc7 := s.options.CompressAtlas && isCJKGroup(use.Group)
 		keys := keysByArchive[use.Archive]
 		base := keys
 		if extra := s.cjkExtraKeys(use, keys); len(extra) > 0 {
@@ -388,6 +386,21 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			keys = mergeKeyList(keys, extra)
 		}
 		commonFirst(optional, chineseUI)
+		if bc7 && s.fills(use.Group) {
+			extra, lent, err := s.extendSheet(use, keys, fallbacks)
+			if err != nil {
+				return err
+			}
+			// Siblings and existing fitted pieces retain first choice.
+			fallbacks = slices.Concat(fallbacks, lent)
+			family = slices.Concat(family, lent)
+			optional = append(optional, extra...)
+			keys = slices.Concat(keys, extra)
+		}
+		original = append(fallbacks, original...)
+		if s.atlasMode(use.Group) == "complete" {
+			original = append(original, s.fallbackChain(original)...)
+		}
 		sources := effectiveSources(custom, original, keys)
 		imported := userFaces(custom, family)
 		if use.Group == "latin" {
@@ -409,11 +422,14 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			width, height = 0, 0
 		}
 		id := atlasJobID(custom, keys, sources) + fmt.Sprintf("|%d|%d", width, height)
+		if bc7 {
+			id += "|bc7|" + jobKey(optional)
+		}
 		j, ok := jobIDs[id]
 		if !ok {
 			j = len(jobs)
 			jobIDs[id] = j
-			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, optional: optional, sources: sources, width: width, height: height})
+			jobs = append(jobs, atlasJob{custom: custom, originals: original, keys: keys, optional: optional, sources: sources, width: width, height: height, bc7: bc7})
 		}
 		useJobs[i] = j
 		bakedKeys, err := atlas.GlyphKeys(use.Baked.Payload)
@@ -504,7 +520,14 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 
 	// Concurrent atlas jobs share all but two logical CPUs; msdf-atlas-gen output
 	// does not depend on its thread count.
-	threads := max(1, max(1, runtime.NumCPU()-2)/min(s.options.Workers, len(jobs)))
+	workers := s.options.Workers
+	if slices.ContainsFunc(jobs, func(j atlasJob) bool { return j.bc7 }) {
+		// Each large sheet needs both a generator canvas and a packed image.
+		workers = min(workers, 2)
+		s.report.Performance["atlas_workers"] = workers
+		s.report.LosslessCompression["texture_bytes_unchanged"] = false
+	}
+	threads := max(1, max(1, runtime.NumCPU()-2)/min(workers, len(jobs)))
 	var generators []func(context.Context) (atlasOutput, error)
 	for index, job := range jobs {
 		generators = append(generators, func(ctx context.Context) (atlasOutput, error) {
@@ -517,14 +540,24 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 				}
 				return keys
 			}
-			opts := atlas.Options{Executable: executable, WorkDir: s.work, Keys: runes(job.keys), Threads: threads, RawPixels: true, Width: job.width, Height: job.height, MaxHeight: job.maxHeight, Optional: runes(job.optional)}
+			opts := atlas.Options{Executable: executable, WorkDir: s.work, Keys: runes(job.keys), Threads: threads, RawPixels: true, Width: job.width, Height: job.height, MaxHeight: job.maxHeight, Optional: runes(job.optional), BC7: job.bc7}
 			result, err := generate(ctx, fontSources[index], opts)
 			if err != nil {
 				return atlasOutput{}, err
 			}
 			// The weight is already in the styled source (synthetic emphasis or
 			// a real bold face), so the sheet is not thickened again here.
-			pixels, err := atlas.TexturePixels(result.Image)
+			var pixels []byte
+			if job.bc7 {
+				pixels, err = atlas.BC7TexturePixels(result.Image, threads)
+				// Keep the dimensions for table/header writing, release both
+				// references to the RGBA canvas before starting the next job.
+				if err == nil {
+					result.Image.Pix, result.Pixels = nil, nil
+				}
+			} else {
+				pixels, err = atlas.TexturePixels(result.Image)
+			}
 			if err != nil {
 				return atlasOutput{}, err
 			}
@@ -533,7 +566,7 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			return atlasOutput{result, pixels}, nil
 		})
 	}
-	outputs, err := runJobs(s.ctx, generators, s.options.Workers, s.stage("Generating MTSDF atlases"))
+	outputs, err := runJobs(s.ctx, generators, workers, s.stage("Generating MTSDF atlases"))
 	if err != nil {
 		return err
 	}
@@ -567,14 +600,28 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 		if err = s.put(use.Baked, glyphs, nil, nil); err != nil {
 			return err
 		}
-		main, stream, gpu, err := atlas.TextureParts(use.Texture.Payload, sheet, pixels)
+		var main, stream, gpu []byte
+		format := ""
+		if jobs[useJobs[i]].bc7 {
+			format = "bc7"
+			main, stream, gpu, err = atlas.BC7TextureParts(use.Texture.Payload, w, h, pixels)
+		} else {
+			main, stream, gpu, err = atlas.TextureParts(use.Texture.Payload, sheet, pixels)
+		}
 		if err != nil {
 			return err
 		}
 		if err = s.put(use.Texture, main, stream, gpu); err != nil {
 			return err
 		}
-		s.report.Atlases = append(s.report.Atlases, AtlasReport{result.Report, use.Archive, use.Group, w, h, len(result.Glyphs), fmt.Sprintf("%016x", use.Baked.Entry.NameID), fmt.Sprintf("%016x", use.Texture.Entry.NameID), use.Template.Name, int(use.Template.Weight), s.styledFor(use.Archive, use.Template).Digest, slots, appended})
+		s.report.Atlases = append(s.report.Atlases, AtlasReport{
+			Report: result.Report, Archive: use.Archive, Group: use.Group,
+			Width: w, Height: h, Glyphs: len(result.Glyphs),
+			FontID: fmt.Sprintf("%016x", use.Baked.Entry.NameID), TextureID: fmt.Sprintf("%016x", use.Texture.Entry.NameID),
+			OriginalFace: use.Template.Name, TargetWeight: int(use.Template.Weight),
+			CustomSHA256:  s.styledFor(use.Archive, use.Template).Digest,
+			OriginalSlots: slots, AppendedChinese: appended, Format: format,
+		})
 		if s.options.CompleteSC && use.Archive == scArchive {
 			s.report.SCTables = append(s.report.SCTables, SCTableReport{
 				ID: fmt.Sprintf("%016x", use.Baked.Entry.NameID), Mode: "custom",
@@ -584,7 +631,10 @@ func (s *buildState) atlases(generate atlasGenerator) error {
 			})
 		}
 	}
-	s.report.ModeSizes = append(s.report.ModeSizes, s.modeSizes()...)
+	// The legacy mode estimates assume RGBA8 at the original width.
+	if !s.options.CompressAtlas {
+		s.report.ModeSizes = append(s.report.ModeSizes, s.modeSizes()...)
+	}
 	return nil
 }
 

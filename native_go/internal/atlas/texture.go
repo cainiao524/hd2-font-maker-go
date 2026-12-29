@@ -110,12 +110,19 @@ func TexturePixels(img *image.NRGBA) ([]byte, error) {
 }
 
 func mipByteCount(width, height int) (int, error) {
+	return mipStorage(width, height, false)
+}
+
+func mipStorage(width, height int, bc7 bool) (int, error) {
 	if width < 1 || height < 1 || uint64(width) > math.MaxUint32/4 || uint64(height) > math.MaxUint32 {
 		return 0, fmt.Errorf("invalid texture dimensions %dx%d", width, height)
 	}
 	var total uint64
 	for {
 		n := uint64(width) * uint64(height) * 4
+		if bc7 {
+			n = ((uint64(width) + 3) / 4) * ((uint64(height) + 3) / 4) * 16
+		}
 		if n > uint64(math.MaxInt)-total {
 			return 0, fmt.Errorf("texture dimensions overflow mip storage")
 		}
@@ -124,6 +131,45 @@ func mipByteCount(width, height int) (int, error) {
 			return int(total), nil
 		}
 		width, height = max(1, width/2), max(1, height/2)
+	}
+}
+
+// BC7TextureParts needs only the dimensions after the RGBA canvas is released.
+func BC7TextureParts(template []byte, w, h int, pixels []byte) (header, stream, gpu []byte, err error) {
+	header, err = PatchTextureHeader(template, w, h)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	n, _ := mipStorage(w, h, true)
+	if len(pixels) != n {
+		return nil, nil, nil, fmt.Errorf("BC7 mip byte count is %d, expected %d", len(pixels), n)
+	}
+	binary.LittleEndian.PutUint32(header[200:], 0x21007)
+	binary.LittleEndian.PutUint32(header[212:], 0)
+	binary.LittleEndian.PutUint32(header[320:], 98) // BC7_UNORM, linear distances
+	return header, []byte{}, pixels, nil
+}
+
+// BC7TexturePixels filters the original distance channels at each step,
+// so errors from compression never propagate to the next level.
+func BC7TexturePixels(img *image.NRGBA, workers int) ([]byte, error) {
+	if err := validateImage(img); err != nil {
+		return nil, err
+	}
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	n, _ := mipStorage(w, h, true)
+	out := make([]byte, n)
+	level := out
+	current, stride := img.Pix, img.Stride
+	for {
+		encodeBC7(level, current, w, h, stride, workers)
+		if w == 1 && h == 1 {
+			return out, nil
+		}
+		level = level[((w+3)/4)*((h+3)/4)*16:]
+		nw, nh := max(1, w/2), max(1, h/2)
+		current = resizeBoxStride(current, w, h, nw, nh, stride)
+		w, h, stride = nw, nh, 4*nw
 	}
 }
 
@@ -163,6 +209,10 @@ func boxSpans(input, output int) []boxSpan {
 }
 
 func resizeBox(src []byte, w, h, nw, nh int) []byte {
+	return resizeBoxStride(src, w, h, nw, nh, 4*w)
+}
+
+func resizeBoxStride(src []byte, w, h, nw, nh, stride int) []byte {
 	horizontal := src
 	if nw != w {
 		horizontal = make([]byte, nw*h*4)
@@ -172,12 +222,13 @@ func resizeBox(src []byte, w, h, nw, nh int) []byte {
 				for c := 0; c < 4; c++ {
 					sum := 1 << 21
 					for sx := span.first; sx < span.end; sx++ {
-						sum += int(src[(y*w+sx)*4+c]) * span.weight
+						sum += int(src[y*stride+sx*4+c]) * span.weight
 					}
 					horizontal[(y*nw+x)*4+c] = byte(min(255, sum>>22))
 				}
 			}
 		}
+		stride = nw * 4
 	}
 	if nh == h {
 		return horizontal
@@ -187,7 +238,7 @@ func resizeBox(src []byte, w, h, nw, nh int) []byte {
 		for x := 0; x < nw*4; x++ {
 			sum := 1 << 21
 			for sy := span.first; sy < span.end; sy++ {
-				sum += int(horizontal[sy*nw*4+x]) * span.weight
+				sum += int(horizontal[sy*stride+x]) * span.weight
 			}
 			out[y*nw*4+x] = byte(min(255, sum>>22))
 		}

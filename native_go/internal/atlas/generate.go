@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -50,12 +51,14 @@ type Options struct {
 	// Threads zero uses max(1, min(16, NumCPU()-2)).
 	Threads int
 	// MaxWidth caps an automatic sheet. Zero uses MaxAtlasWidth. Ignored when
-	// Width is set, because the sheet then uses the original game width.
+	// Width is set, because packing then chooses the final width.
 	MaxWidth int
+	// BC7 packs CJK sheets on block boundaries under a separate area limit.
+	BC7 bool
 	// Width and Height start the sheet at the original texture size. Height
 	// increases, including to a non-power-of-two, until the glyphs fit; the
 	// game loads those tall sheets. Only past the 16384 px height limit does
-	// the width double.
+	// the width double. BC7 chooses the final width after cropping.
 	Width  int
 	Height int
 	// MaxHeight limits a sheet with a Width. Zero means the texture limit.
@@ -126,9 +129,98 @@ func removeWorkDir(path string) {
 	}
 }
 
-// Generate invokes msdf-atlas-gen directly, without a shell or Python runtime.
+// Generate renders one atlas. Full imported character sets can exceed the
+// generator's largest canvas. Render those in priority order so batches past
+// the area limit can be skipped entirely.
+func Generate(ctx context.Context, sources []Source, opts Options) (*Result, error) {
+	if !opts.BC7 {
+		return generateSheet(ctx, sources, opts)
+	}
+	if opts.Width < 1 || opts.Width > 8192 {
+		return nil, fmt.Errorf("invalid BC7 sheet width %d", opts.Width)
+	}
+	keys := priorityKeys(sources, opts)
+	var boxes glyphBoxes
+	var out Result
+	// Keep the generator's scratch canvas near 200 MB for typical CJK boxes.
+	const batchSize = 24000
+	for {
+		n := min(len(keys), batchSize)
+		part := opts
+		part.Keys = keys[:n:n]
+		if boxes.glyphs != nil {
+			if _, ok := boxes.glyphs['?']; !ok {
+				part.Keys = append(part.Keys, 0x25a1)
+			}
+		}
+		sheet, err := generateSheet(ctx, sources, part)
+		if err != nil {
+			return nil, err
+		}
+		if boxes.glyphs == nil {
+			out.Report = sheet.Report
+		} else {
+			out.Report.Sources = append(out.Report.Sources, sheet.Report.Sources...)
+			out.Report.DefaultGlyphCharacters = append(out.Report.DefaultGlyphCharacters, sheet.Report.DefaultGlyphCharacters...)
+		}
+		out.Kerning = append(out.Kerning, sheet.Kerning...)
+		boxes.add(sheet)
+		keys = keys[n:]
+		if len(keys) == 0 || boxes.blockArea > maxBC7Pixels {
+			break
+		}
+	}
+	dropBlank(boxes.glyphs, opts.Optional)
+	result, err := boxes.pack(out, opts.Width, 0, opts.Optional, true)
+	if err == nil {
+		result.Report.TrimmedToOriginal += len(keys)
+	}
+	return result, err
+}
+
+// dropBlank removes added characters that turned out blank, as some composite
+// glyphs only do once rendered: a blank row would prevent the game's own
+// fallback. Spaces stay. Without a row U+3000 shows as a question mark.
+func dropBlank(glyphs map[rune]Glyph, optional []rune) {
+	for _, cp := range optional {
+		if cp != '?' && cp != 0x25a1 && !unicode.IsSpace(cp) && glyphs[cp].AtlasBounds == nil {
+			delete(glyphs, cp)
+		}
+	}
+}
+
+// Keep required keys and the default glyph in front, followed by optional
+// characters in the caller's order, independent of source font order.
+func priorityKeys(sources []Source, opts Options) []rune {
+	wanted := opts.Keys
+	if wanted == nil {
+		for _, src := range sources {
+			wanted = append(wanted, src.Charset...)
+		}
+		slices.Sort(wanted)
+		wanted = slices.Compact(wanted)
+	}
+	optional := make(map[rune]bool, len(opts.Optional))
+	for _, cp := range opts.Optional {
+		optional[cp] = true
+	}
+	keys := make([]rune, 0, len(wanted))
+	for _, cp := range wanted {
+		if !optional[cp] || cp == '?' || cp == 0x25a1 {
+			keys = append(keys, cp)
+		}
+	}
+	for _, cp := range opts.Optional {
+		if cp != '?' && cp != 0x25a1 {
+			keys = append(keys, cp)
+		}
+	}
+	return keys
+}
+
+// generateExternal invokes msdf-atlas-gen directly, without a shell or Python runtime.
 // It always generates 32px MTSDF, range 8, top origin, 2 px of glyph padding,
-// 1 px of outer padding, and power-of-two rectangles no wider than MaxAtlasWidth.
+// 1 px of outer padding, and the canvas dimensions chosen by fitSheet.
 // Kerning pairs are kept. Font preparation and caching belong to callers.
 func generateExternal(ctx context.Context, sources []Source, opts Options) (*Result, error) {
 	if err := ctx.Err(); err != nil {
@@ -243,7 +335,13 @@ func generateExternal(ctx context.Context, sources []Source, opts Options) (*Res
 	}
 	return fitSheet(run, opts)
 }
+
 func fitSheet(run func(width, height int) (*Result, error), opts Options) (*Result, error) {
+	if opts.BC7 {
+		// This is scratch space only. Choose the shipping width after cropping.
+		w, h := canvas(opts.Width, opts.Height, len(opts.Keys))
+		return growHeight(run, w, h, 2*maxBC7Pixels)
+	}
 	if opts.Width > 0 {
 		// The generator packs loosely and is only asked for a few heights, so
 		// it gets twice the room and the budget is checked after compacting.
@@ -306,7 +404,15 @@ const maxSheetSide = 16384
 // each) made D3D12 fail with E_OUTOFMEMORY and the game crash on switching to it.
 const MaxSheetPixels = 2048 * 11776
 
-// ErrOverBudget means the glyphs do not fit in MaxSheetPixels.
+// maxBC7Height keeps an 8192 px wide BC7 sheet with its mips just under 128 MiB
+// (127.3). In game that size loads, while 8192x14336 (149 MiB) fails like the
+// RGBA8 pair above.
+const (
+	maxBC7Height = 12224
+	maxBC7Pixels = 8192 * maxBC7Height
+)
+
+// ErrOverBudget means the required glyphs do not fit the texture budget.
 var ErrOverBudget = errors.New("atlas glyphs do not fit the game's texture memory budget")
 
 // Sheet area per glyph in px, padding included: a hanzi-sized glyph as the
@@ -314,6 +420,10 @@ var ErrOverBudget = errors.New("atlas glyphs do not fit the game's texture memor
 const (
 	looseGlyphPixels = 2100
 	leastGlyphPixels = 800
+
+	// BC7LendLimit uses the same generous space estimate as fitSheet.
+	// The actual cutoff still comes from packing the cropped boxes.
+	BC7LendLimit = maxBC7Pixels / leastGlyphPixels
 )
 
 // canvas is the first size to ask the generator for. Every size that does not

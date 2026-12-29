@@ -36,6 +36,7 @@ func main() {
 	weights := flag.Bool("match-weights", true, "fit the original slot weights when exporting")
 	name := flag.String("name", "HD2 Custom Fonts", "mod name when exporting")
 	fill := flag.String("fill", "cjk", "UI atlases that also get everyday characters of other languages when exporting: none, cjk or all")
+	bc7 := flag.Bool("bc7", false, "compress CJK UI atlases with BC7 and include all imported glyphs on filled sheets")
 	latinChinese := flag.Bool("latin-chinese", false, "same as --fill all")
 	flag.Parse()
 	if *licenses {
@@ -77,7 +78,7 @@ func main() {
 						scope = mygoapp.FillAll
 					}
 					if e == nil {
-						_, e = b.Generate(ctx, mygoapp.BuildRequest{GameFolder: *game, Font: mygoapp.FontSelection{Path: info.Path}, Languages: groups, MatchWeights: *weights, ProcessOutlines: *outlines, StripEmptyGlyphs: true, Fill: scope, ModName: *name, OutputZIP: *out}, nil)
+						_, e = b.Generate(ctx, mygoapp.BuildRequest{GameFolder: *game, Font: mygoapp.FontSelection{Path: info.Path}, Languages: groups, MatchWeights: *weights, ProcessOutlines: *outlines, StripEmptyGlyphs: true, Fill: scope, CompressAtlas: *bc7, ModName: *name, OutputZIP: *out}, nil)
 					}
 				}
 				cancel()

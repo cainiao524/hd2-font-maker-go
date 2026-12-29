@@ -69,6 +69,8 @@ type Options struct {
 	// the other languages, for player names and mod texts. Nil means
 	// DefaultFillLanguages; an empty list means none.
 	FillLanguages []string
+	// CompressAtlas uses BC7 for CJK sheets and fills selected ones from the full imported cmaps.
+	CompressAtlas bool
 	// StripEmptyGlyphs drops cmap entries whose glyph has no outline so the
 	// game can fall through to the next font. Default is on.
 	StripEmptyGlyphs bool
@@ -205,7 +207,8 @@ type AtlasReport struct {
 	// OriginalSlots is set for a sheet redrawn in its shipping layout.
 	OriginalSlots *atlas.SlotReport `json:"original_slots,omitempty"`
 	// AppendedChinese counts Chinese UI characters appended under a Latin sheet.
-	AppendedChinese int `json:"appended_chinese,omitempty"`
+	AppendedChinese int    `json:"appended_chinese,omitempty"`
+	Format          string `json:"format,omitempty"`
 }
 
 type FontVerification struct {
