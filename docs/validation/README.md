@@ -8,6 +8,7 @@
 
 | 版本 | 主要改动 |
 | --- | --- |
+| [2.2.12](VALIDATION-2.2.12.zh-CN.txt) | BC7 高压缩图集与自动缩放开关 |
 | [2.2.11](VALIDATION-2.2.11.zh-CN.txt) | 批量导入字体并按语言分配，繁中图集默认补齐其他语言常用字 |
 | [2.2.10](VALIDATION-2.2.10.zh-CN.txt) | 字形大小适配、简日韩补字与字体提示 |
 | [2.2.9](VALIDATION-2.2.9.zh-CN.txt) | 繁中图集大小限制与英文界面中文显示 |
@@ -29,6 +30,7 @@
 
 | 版本 | 主要改动 |
 | --- | --- |
+| [2.2.12-test1](VALIDATION-2.2.12-test1.zh-CN.txt) | BC7 高压缩图集与图集上限实测 |
 | [2.2.10-test1](VALIDATION-2.2.10-test1.zh-CN.txt) | 大字库导出与 CID 字体映射校验 |
 | [2.2.8-single.1](VALIDATION-2.2.8-single.1.zh-CN.txt) | 单文件构建与独立运行 |
 | [2.2.8-preview.5](VALIDATION-2.2.8-preview.5.zh-CN.txt) | 全局或按语言配置正文和标题 |

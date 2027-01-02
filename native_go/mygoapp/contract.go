@@ -104,8 +104,10 @@ type BuildRequest struct {
 	Languages       []string `json:"languages"`
 	MatchWeights    bool     `json:"match_weights"`
 	ProcessOutlines bool     `json:"process_outlines"`
-	IncludeSymbols  bool     `json:"include_symbols"`
-	OutputZIP       string   `json:"output_zip"`
+	// FitSize scales an oversized font down to the size of the game's.
+	FitSize        bool   `json:"fit_size"`
+	IncludeSymbols bool   `json:"include_symbols"`
+	OutputZIP      string `json:"output_zip"`
 	// ModName is the package name mod managers show; it also derives the
 	// package GUID, so differently named packages can be kept side by side.
 	ModName string `json:"mod_name"`
@@ -128,7 +130,8 @@ type BuildRequest struct {
 	ReplaceCyborg     bool                     `json:"replace_cyborg,omitempty"`
 	StripEmptyGlyphs  bool                     `json:"strip_empty_glyphs,omitempty"`
 	// Fill is which UI sheets get everyday characters of other languages.
-	Fill string `json:"fill,omitempty"`
+	Fill          string `json:"fill,omitempty"`
+	CompressAtlas bool   `json:"compress_atlas,omitempty"`
 }
 
 // The choices of BuildRequest.Fill: the four CJK sheets, no sheet, or the Latin

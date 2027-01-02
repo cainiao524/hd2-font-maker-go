@@ -265,6 +265,15 @@ func TestNativeViewInteractions(t *testing.T) {
 	if a.settings.MatchWeights || a.settings.ProcessOutlines {
 		t.Fatal("outline toggle changed weight setting")
 	}
+	if !a.settings.FitSize || !tt.HasText(a.t("size.on")) {
+		t.Fatal("size fitting is not on by default")
+	}
+	if err := tt.Click(a.t("size.toggle")); err != nil {
+		t.Fatal(err)
+	}
+	if a.settings.FitSize || !tt.HasText(a.t("size.off")) || a.settings.MatchWeights || a.settings.ProcessOutlines {
+		t.Fatal("size toggle is not independent")
+	}
 	if err := tt.Click(a.t("ui.language")); err != nil {
 		t.Fatal(err)
 	}

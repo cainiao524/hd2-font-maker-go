@@ -522,6 +522,8 @@ func (a *application) fontIssues() []string {
 			continue // another imported file may have them
 		case issue.Code == "reversed" && a.settings.ProcessOutlines:
 			continue // processing turns them around
+		case issue.Code == "resized" && !a.settings.FitSize:
+			continue // the switch says what keeping the size means
 		}
 		language := ""
 		if issue.Group != "" {
@@ -980,6 +982,7 @@ func (a *application) styleStep(c *ui.Context) {
 		return a.t(catalog + ".off")
 	}
 	a.switchRow(c, "weight", &a.settings.MatchWeights, a.t("weight.toggle"), note("weight", a.settings.MatchWeights), true)
+	a.switchRow(c, "size", &a.settings.FitSize, a.t("size.toggle"), note("size", a.settings.FitSize), false)
 	a.switchRow(c, "outlines", &a.settings.ProcessOutlines, a.t("outline.toggle"), note("outline", a.settings.ProcessOutlines), true)
 }
 

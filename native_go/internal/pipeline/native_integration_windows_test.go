@@ -300,6 +300,44 @@ func TestNativeSyntheticBuild(t *testing.T) {
 	}
 }
 
+func TestNativeBC7Build(t *testing.T) {
+	if os.Getenv("HD2_NATIVE_PIPELINE_TEST") != "1" {
+		t.Skip("native font and atlas tools required")
+	}
+	inv, opts := pipelineFixture(t)
+	widenTextures(inv, 256)
+	bin, err := filepath.Abs("../../bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.BinDir = bin
+	opts.AtlasExecutable = filepath.Join(opts.BinDir, "../../vendor/msdf-atlas-gen/msdf-atlas-gen.exe")
+	opts.CompressAtlas = true
+	processor, err := fontcore.NewProcessor(opts.BinDir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer processor.Close()
+	report, err := Build(t.Context(), inv, processor, opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.OfflineReadbackVerified || len(report.Atlases) != 1 || report.Atlases[0].Format != "bc7" {
+		t.Fatal("missing verified BC7 atlas")
+	}
+	files := zipContents(t, opts.OutputZIP)
+	_, table, _, _ := savedResource(t, files, scArchive, 5)
+	_, header, stream, gpu := savedResource(t, files, scArchive, 6)
+	keys, err := atlas.GlyphKeys(table)
+	if err != nil || !slices.Contains(keys, 0x1f600) {
+		t.Fatalf("missing supplementary character: %U, %v", keys, err)
+	}
+	w, h := report.Atlases[0].Width, report.Atlases[0].Height
+	if w != 256 || h%64 != 0 || len(stream) != 0 || binary.LittleEndian.Uint32(header[320:]) != 98 || len(gpu) < w*h {
+		t.Fatalf("invalid BC7 texture: %dx%d, %d GPU bytes", w, h, len(gpu))
+	}
+}
+
 func TestNativeFamilyAtlasUsesSiblingGlyphs(t *testing.T) {
 	if os.Getenv("HD2_NATIVE_PIPELINE_TEST") != "1" {
 		t.Skip("set HD2_NATIVE_PIPELINE_TEST=1 for native family atlas integration")

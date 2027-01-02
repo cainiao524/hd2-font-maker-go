@@ -18,14 +18,35 @@ const maxCrop = 2
 // rows and columns around each glyph go too. A sheet that is still taller than
 // maxHeight leaves out optional characters, the last ones first.
 func compact(result *Result, width, maxHeight int, optional []rune) (*Result, error) {
-	type item struct {
-		cp  rune
-		src image.Rectangle
+	var boxes glyphBoxes
+	boxes.add(result)
+	return boxes.pack(*result, width, maxHeight, optional, false)
+}
+
+type packItem struct {
+	cp    rune
+	src   image.Rectangle
+	sheet *image.NRGBA
+	at    image.Point
+}
+
+type glyphBoxes struct {
+	glyphs    map[rune]Glyph
+	items     []packItem
+	blockArea int
+}
+
+func alignBlock(n int) int { return (n + 3) &^ 3 }
+
+// Each batch has its own canvas. Keep the first copy of the default glyph.
+func (boxes *glyphBoxes) add(result *Result) {
+	if boxes.glyphs == nil {
+		boxes.glyphs = make(map[rune]Glyph, len(result.Glyphs))
 	}
-	var items []item
-	glyphs := make(map[rune]Glyph, len(result.Glyphs))
 	for cp, g := range result.Glyphs {
-		glyphs[cp] = g
+		if _, seen := boxes.glyphs[cp]; seen {
+			continue
+		}
 		if b := g.AtlasBounds; b != nil {
 			box := image.Rect(int(math.Floor(b.Left)), int(math.Floor(b.Top)), int(math.Ceil(b.Right)), int(math.Ceil(b.Bottom)))
 			cropped := cropEmpty(result.Image, box)
@@ -35,12 +56,20 @@ func compact(result *Result, width, maxHeight int, optional []rune) (*Result, er
 				p := *g.PlaneBounds
 				g.AtlasBounds = &Bounds{Left: b.Left + left, Top: b.Top + top, Right: b.Right - right, Bottom: b.Bottom - bottom}
 				g.PlaneBounds = &Bounds{Left: p.Left + left/EmSize, Top: p.Top + top/EmSize, Right: p.Right - right/EmSize, Bottom: p.Bottom - bottom/EmSize}
-				glyphs[cp], box = g, cropped
+				box = cropped
 			}
-			items = append(items, item{cp, box})
+			boxes.items = append(boxes.items, packItem{cp: cp, src: box, sheet: result.Image})
+			// Even a row with no wasted space needs a gap and a whole
+			// number of blocks per box, including the leading margin.
+			boxes.blockArea += alignBlock(box.Dx()+GlyphPadding) * alignBlock(box.Dy()+GlyphPadding)
 		}
+		boxes.glyphs[cp] = g
 	}
-	slices.SortFunc(items, func(a, b item) int {
+}
+
+func (boxes *glyphBoxes) pack(out Result, width, maxHeight int, optional []rune, bc7 bool) (*Result, error) {
+	items, glyphs := boxes.items, boxes.glyphs
+	slices.SortFunc(items, func(a, b packItem) int {
 		if a.src.Dy() != b.src.Dy() {
 			return b.src.Dy() - a.src.Dy()
 		}
@@ -49,61 +78,93 @@ func compact(result *Result, width, maxHeight int, optional []rune) (*Result, er
 		}
 		return int(a.cp - b.cp)
 	})
-	widest := 0
-	for _, g := range items {
-		widest = max(widest, g.src.Dx()+2*OuterPadding)
+	width, height, last, err := packRows(items, width, maxHeight, optional, bc7)
+	if err != nil {
+		return nil, err
 	}
-	if widest > width {
-		return nil, fmt.Errorf("a %d px wide glyph does not fit the %d px sheet", widest-2*OuterPadding, width)
-	}
-	order := make(map[rune]int, len(optional)) // 0 is required
-	for i, cp := range optional {
-		if cp != '?' && cp != 0x25A1 {
-			order[cp] = i + 1
-		}
-	}
-	// layout places the glyphs up to a place in the optional list.
-	layout := func(last int) ([]item, []image.Point, int) {
-		kept := slices.DeleteFunc(slices.Clone(items), func(g item) bool { return order[g.cp] > last })
-		at := make([]image.Point, len(kept))
-		x, y, row := OuterPadding, OuterPadding, 0
-		for i, g := range kept {
-			if x+g.src.Dx()+OuterPadding > width {
-				x, y, row = OuterPadding, y+row+GlyphPadding, 0
-			}
-			at[i] = image.Pt(x, y)
-			x += g.src.Dx() + GlyphPadding
-			row = max(row, g.src.Dy())
-		}
-		return kept, at, (y + row + OuterPadding + 63) &^ 63
-	}
-	last := sort.Search(len(optional)+1, func(n int) bool {
-		_, _, height := layout(n)
-		return height > maxHeight
-	}) - 1
-	if last < 0 {
-		return nil, ErrOverBudget
-	}
-	kept, at, height := layout(last)
-	for cp, n := range order {
-		if n > last {
+	count := len(glyphs)
+	for _, cp := range optional[last:] {
+		if cp != '?' && cp != 0x25a1 {
 			delete(glyphs, cp)
 		}
 	}
 	sheet := image.NewNRGBA(image.Rect(0, 0, width, height))
-	for i, it := range kept {
-		copyBox(sheet, at[i], result.Image, it.src)
-		greyEdge(sheet, image.Rectangle{Min: at[i], Max: at[i].Add(it.src.Size())})
-		g := glyphs[it.cp]
-		dx, dy := float64(at[i].X-it.src.Min.X), float64(at[i].Y-it.src.Min.Y)
+	for _, it := range items {
+		g, kept := glyphs[it.cp]
+		if !kept {
+			continue
+		}
+		copyBox(sheet, it.at, it.sheet, it.src)
+		greyEdge(sheet, image.Rectangle{Min: it.at, Max: it.at.Add(it.src.Size())})
+		dx, dy := float64(it.at.X-it.src.Min.X), float64(it.at.Y-it.src.Min.Y)
 		g.AtlasBounds = &Bounds{Left: g.AtlasBounds.Left + dx, Top: g.AtlasBounds.Top + dy, Right: g.AtlasBounds.Right + dx, Bottom: g.AtlasBounds.Bottom + dy}
 		glyphs[it.cp] = g
 	}
-	out := *result
 	out.PNG, out.Metadata = nil, nil
-	out.Report.TrimmedToOriginal = len(result.Glyphs) - len(glyphs)
+	out.Report.TrimmedToOriginal = count - len(glyphs)
 	out.Image, out.Pixels, out.Glyphs = sheet, sheet.Pix, glyphs
 	return &out, nil
+}
+
+// Try every allowed width before discarding any optional characters.
+// Aligning the next origin after the gap keeps level-zero blocks disjoint.
+func packRows(items []packItem, width, maxHeight int, optional []rune, bc7 bool) (int, int, int, error) {
+	align := func(n int) int { return n }
+	if bc7 {
+		align = alignBlock
+	}
+	margin := align(OuterPadding)
+	order := make(map[rune]int, len(optional))
+	for i, cp := range optional {
+		if cp != '?' && cp != 0x25a1 {
+			order[cp] = i + 1
+		}
+	}
+	layout := func(last int) int {
+		x, y, row := margin, margin, 0
+		for i, g := range items {
+			if order[g.cp] > last {
+				continue
+			}
+			if margin+g.src.Dx()+OuterPadding > width {
+				return maxHeight + 1
+			}
+			if x+g.src.Dx()+OuterPadding > width {
+				x, y, row = margin, align(y+row+GlyphPadding), 0
+			}
+			items[i].at = image.Pt(x, y)
+			x = align(x + g.src.Dx() + GlyphPadding)
+			row = max(row, g.src.Dy())
+		}
+		return (y + row + OuterPadding + 63) &^ 63
+	}
+	if bc7 {
+		widths := []int{width, 4096, 8192}
+		slices.Sort(widths)
+		for _, w := range slices.Compact(widths) {
+			width, maxHeight = w, maxBC7Height
+			if height := layout(len(optional)); height <= maxHeight {
+				return width, height, len(optional), nil
+			}
+		}
+	} else {
+		widest := 0
+		for _, g := range items {
+			widest = max(widest, g.src.Dx()+2*OuterPadding)
+		}
+		if widest > width {
+			return 0, 0, 0, fmt.Errorf("a %d px wide glyph does not fit the %d px sheet", widest-2*OuterPadding, width)
+		}
+	}
+	last := sort.Search(len(optional)+1, func(n int) bool { return layout(n) > maxHeight }) - 1
+	if last < 0 {
+		return 0, 0, 0, ErrOverBudget
+	}
+	height := layout(last)
+	if bc7 {
+		height = maxHeight
+	}
+	return width, height, last, nil
 }
 
 // cropEmpty takes up to maxCrop rows and columns off each side of box while

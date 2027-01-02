@@ -20,9 +20,9 @@ import (
 	"unsafe"
 )
 
-// Generate runs FreeType, Skia and the MTSDF packer in this process. No
+// generateSheet runs FreeType, Skia and the MTSDF packer in this process. No
 // font files, charset files, images or child processes are created.
-func Generate(ctx context.Context, sources []Source, opts Options) (*Result, error) {
+func generateSheet(ctx context.Context, sources []Source, opts Options) (*Result, error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}

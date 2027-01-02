@@ -31,6 +31,11 @@
 4. 点击「生成字体 ZIP」。默认输出到 **EXE 所在目录**：`HD2-Custom-Font.zip`，同名已存在时使用 `HD2-Custom-Font (2).zip` 等。也可手动指定其他新 ZIP；不会覆盖现有文件或写入游戏目录。「打开输出目录」定位刚生成的包。
 5. 用你的 Mod 管理器导入该 ZIP。程序本身不安装 Mod。关闭后字体与选项不保留；启动、预览与生成不会写设置、字体缓存或解压运行组件。处理较大字体、补字和图集时需要更多内存。
 
+**两个可选开关**
+
+- **自动缩放字形**（默认开启）：偏大的字体缩小到游戏字体的大小。关闭后保留字体原来的大小，像素字体可能更清晰，但字母可能撑满按键框，上下行可能贴近。命令行为 `--fit-size=false`。
+- **高压缩图集（BC7）**（默认关闭，在「按字体补字」里）：中日韩界面收录字体里的所有字，而不只是常用字；单张图集连 mip 最多约 127 MiB，放不下时先舍弃罕用字。生成较慢，笔画边缘可能略有失真。命令行为 `--bc7`。
+
 ## 哪些语言会共用图集？
 
 | 勾选范围 | 默认替换图集（原版 build 25480438） |
@@ -51,7 +56,7 @@
 
 本机命令行也可使用 `HD2FontMaker.exe --font <字体> --game <游戏目录> --languages sc`；可选 `--output <新 ZIP>`。仅传 `--font` 会打开预览界面。`--licenses` 输出内置许可。请只分发你有权分享的字体或 Mod。
 
-[构建说明](native_go/SOURCE_BUILD.txt) · [2.2.11 验证记录](docs/validation/VALIDATION-2.2.11.zh-CN.txt) · [全部验证记录](docs/validation/README.md) · [历史发布说明](RELEASE_NOTES.md) · [MIT 许可](LICENSE)。使用者的游戏内 A/B 已确认标题不会自行加粗；本版的补丁已离线回读，未做逐语言游戏内验收。
+[构建说明](native_go/SOURCE_BUILD.txt) · [2.2.12 验证记录](docs/validation/VALIDATION-2.2.12.zh-CN.txt) · [全部验证记录](docs/validation/README.md) · [历史发布说明](RELEASE_NOTES.md) · [MIT 许可](LICENSE)。使用者的游戏内 A/B 已确认标题不会自行加粗；本版的补丁已离线回读，未做逐语言游戏内验收。
 
 ## 致谢
 

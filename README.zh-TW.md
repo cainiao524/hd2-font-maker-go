@@ -30,9 +30,11 @@
 3. 在「字型套用」表格查看或修改：每列是一種語言，兩格分別是正文（400／500）和標題（700）；「全部語言」一列統一設定。沒有粗體檔時自動加粗一次並註明；「→ 原樣」保留來源字重；可變字型優先用原生字重軸。表格下方的「字重槽位」只覆蓋指定槽位；「保持原版」會連同對應圖集保留。點語言名可預覽該組。
 4. 產生 ZIP，用 Mod 管理器安裝。預設在 **EXE 旁邊** 輸出 `HD2-Custom-Font.zip`；已有同名檔就用 `HD2-Custom-Font (2).zip` 等。也可另選新路徑，不會覆寫已有檔案。
 
+**兩個可選開關：**「自動縮放字形」預設開啟，把偏大的字型縮小到遊戲字型的大小；關閉後保留原來的大小，像素字型可能更清晰，但字母可能撐滿按鍵框，上下行可能貼近。「高壓縮圖集（BC7）」預設關閉，在「依字型補字」裡；開啟後，中日韓介面會收錄字型裡的所有字，而不只是常用字，產生較慢，筆畫邊緣可能略有失真。
+
 只選簡中會替換兩張簡中圖集，不會動俄文或西文。繁中、日文、韓文各預設含三張共用西文圖集；在西文組把三個槽位都設為保持原版即可排除它們。九種西文介面共用同一組圖集。大型字型與補字需要較多記憶體。
 
-從原始碼執行 `.\test.ps1`，再執行 `.\package.ps1 -SkipBuild`；唯一的發行附件為 `dist/HD2FontMaker.exe`。`--licenses` 會輸出內嵌授權文字。[建置說明](native_go/SOURCE_BUILD.txt) · [圖集對照](docs/LANGUAGE-ATLASES.zh-CN.txt) · [驗證紀錄](docs/validation/VALIDATION-2.2.11.zh-CN.txt) · [所有驗證紀錄](docs/validation/README.md) · [版本紀錄](RELEASE_NOTES.md) · [MIT 授權](LICENSE)。本版未逐一進遊戲驗收。
+從原始碼執行 `.\test.ps1`，再執行 `.\package.ps1 -SkipBuild`；唯一的發行附件為 `dist/HD2FontMaker.exe`。`--licenses` 會輸出內嵌授權文字。[建置說明](native_go/SOURCE_BUILD.txt) · [圖集對照](docs/LANGUAGE-ATLASES.zh-CN.txt) · [驗證紀錄](docs/validation/VALIDATION-2.2.12.zh-CN.txt) · [所有驗證紀錄](docs/validation/README.md) · [版本紀錄](RELEASE_NOTES.md) · [MIT 授權](LICENSE)。本版未逐一進遊戲驗收。
 
 ## 致謝
 

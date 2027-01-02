@@ -30,13 +30,15 @@ Download [HD2FontMaker.exe for Windows x64](https://github.com/cainiao524/hd2-fo
 3. Check or change the result in the **Apply fonts** table: one row per language, with body (400/500) and title (700) cells, and an "All languages" row for a common choice. Without a bold file the title is thickened once and marked. "→ As drawn" keeps the source weight; variable fonts use their own weight axis. Weight slots below the table override one slot only, and keeping an original slot preserves its font and atlas. Click a language name to preview it.
 4. Generate the ZIP and install it using your mod manager. The default is `HD2-Custom-Font.zip` **beside the EXE**, followed by `HD2-Custom-Font (2).zip`, etc. You can choose another new file; existing files are never overwritten. Font data and settings last for the current session only.
 
+**Two options:** *Scale oversized fonts automatically* is on by default and scales fonts larger than the game's down to match. Off keeps their own size: pixel fonts may look sharper, but letters can fill key caps and lines can sit close together (`--fit-size=false` on the command line). *High compression (BC7)* is off by default and sits under *Fill from your font*. On, Chinese, Japanese and Korean UIs hold every character in your fonts instead of everyday ones only; generation takes longer and stroke edges may be slightly distorted (`--bc7`).
+
 Simplified Chinese alone replaces two Chinese atlases; Russian is separate. Traditional Chinese, Japanese and Korean each include the three shared Western atlases by default. Keep all three Western slots original to omit those atlases. Nine Western interface languages share the same atlases. [Language and atlas reference (Chinese)](docs/LANGUAGE-ATLASES.zh-CN.txt).
 
 ## Build and verify
 
 Run `.\test.ps1` then `.\package.ps1 -SkipBuild`; the sole release asset is `dist/HD2FontMaker.exe`. For CLI export use `--font <file> --game <folder> --languages sc` with optional `--output <new zip>`. Use `--licenses` for embedded notices. Large fonts and atlases require additional RAM. Only share fonts and mods you may redistribute.
 
-[Build requirements](native_go/SOURCE_BUILD.txt) · [2.2.11 validation (Chinese)](docs/validation/VALIDATION-2.2.11.zh-CN.txt) · [All validation reports](docs/validation/README.md) · [Release history](RELEASE_NOTES.md) · [MIT license](LICENSE). Game patch contents were checked offline; this release has not been tested in every in-game screen or language.
+[Build requirements](native_go/SOURCE_BUILD.txt) · [2.2.12 validation (Chinese)](docs/validation/VALIDATION-2.2.12.zh-CN.txt) · [All validation reports](docs/validation/README.md) · [Release history](RELEASE_NOTES.md) · [MIT license](LICENSE). Game patch contents were checked offline; this release has not been tested in every in-game screen or language.
 
 ## Credits
 

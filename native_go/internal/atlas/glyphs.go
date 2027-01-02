@@ -15,8 +15,7 @@ const (
 	EmSize          = 32
 	PixelRange      = 8
 	GlyphHeaderSize = 88
-	// MaxAtlasWidth is the widest baked texture the game renders correctly.
-	// Wider sheets put glyphs on the right edge, which the game draws inverted.
+	// MaxAtlasWidth caps automatically sized RGBA8 sheets. BC7 uses explicit widths.
 	MaxAtlasWidth = 2048
 	// GlyphPadding is the gap between baked glyphs. The original Latin sheet
 	// uses 2 px; a zero gap leaves white dots in the mip chain.

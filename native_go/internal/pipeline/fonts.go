@@ -184,7 +184,7 @@ func (s *buildState) fonts() error {
 				lists := []func() ([]*inventory.Face, error){func() ([]*inventory.Face, error) { return fallbacks, nil }}
 				if len(game) < len(fallbacks) {
 					lists = append(lists, func() ([]*inventory.Face, error) {
-						lent, err := s.lend(ctx, []*inventory.Face{custom}, original, int(original.Weight))
+						lent, err := s.lend(ctx, []*inventory.Face{custom}, original, int(original.Weight), nil)
 						return append(lent, game...), err
 					}, func() ([]*inventory.Face, error) { return game, nil })
 				}

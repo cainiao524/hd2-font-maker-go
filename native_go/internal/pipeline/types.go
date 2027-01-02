@@ -20,11 +20,14 @@ type Options struct {
 	Languages       []string
 	MatchWeights    bool
 	ProcessOutlines bool
-	IncludeSymbols  bool
-	OutputZIP       string
-	BinDir          string
-	WorkDir         string
-	Name            string
+	// FitSize draws a font that fills its em at the size of the game font it
+	// replaces. Off keeps every font's own size. Default is on.
+	FitSize        bool
+	IncludeSymbols bool
+	OutputZIP      string
+	BinDir         string
+	WorkDir        string
+	Name           string
 	// Workers is the number of independent build jobs, 1 through MaxWorkers.
 	Workers int
 	// ZIPLevel accepts 0..9; DefaultOptions selects fast, lossless level 1.
@@ -69,6 +72,8 @@ type Options struct {
 	// the other languages, for player names and mod texts. Nil means
 	// DefaultFillLanguages; an empty list means none.
 	FillLanguages []string
+	// CompressAtlas uses BC7 for CJK sheets and fills selected ones from the full imported cmaps.
+	CompressAtlas bool
 	// StripEmptyGlyphs drops cmap entries whose glyph has no outline so the
 	// game can fall through to the next font. Default is on.
 	StripEmptyGlyphs bool
@@ -122,7 +127,7 @@ const MaxWorkers = 8
 func DefaultWorkers() int { return max(1, min(MaxWorkers, runtime.NumCPU()/4)) }
 
 func DefaultOptions() Options {
-	return Options{Languages: []string{"sc"}, MatchWeights: true, ProcessOutlines: false, Workers: DefaultWorkers(), ZIPLevel: 1, Name: "HD2 Custom Fonts", StripEmptyGlyphs: true}
+	return Options{Languages: []string{"sc"}, MatchWeights: true, ProcessOutlines: false, FitSize: true, Workers: DefaultWorkers(), ZIPLevel: 1, Name: "HD2 Custom Fonts", StripEmptyGlyphs: true}
 }
 
 type SelectionReport struct {
@@ -205,7 +210,8 @@ type AtlasReport struct {
 	// OriginalSlots is set for a sheet redrawn in its shipping layout.
 	OriginalSlots *atlas.SlotReport `json:"original_slots,omitempty"`
 	// AppendedChinese counts Chinese UI characters appended under a Latin sheet.
-	AppendedChinese int `json:"appended_chinese,omitempty"`
+	AppendedChinese int    `json:"appended_chinese,omitempty"`
+	Format          string `json:"format,omitempty"`
 }
 
 type FontVerification struct {

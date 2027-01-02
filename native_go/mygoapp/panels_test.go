@@ -216,6 +216,11 @@ func TestFontIssuesFollowTheBuild(t *testing.T) {
 	if count() != 6 {
 		t.Error("reversed outlines matter when they are not processed")
 	}
+	a.settings.FitSize = false
+	if count() != 5 {
+		t.Error("nothing is scaled down with the size switch off")
+	}
+	a.settings.FitSize = true
 	a.importedFonts = append(a.importedFonts, FontInfo{Path: "b.ttf"})
 	if count() != 5 {
 		t.Error("another imported font may have the missing characters")
