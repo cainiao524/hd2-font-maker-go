@@ -104,8 +104,10 @@ type BuildRequest struct {
 	Languages       []string `json:"languages"`
 	MatchWeights    bool     `json:"match_weights"`
 	ProcessOutlines bool     `json:"process_outlines"`
-	IncludeSymbols  bool     `json:"include_symbols"`
-	OutputZIP       string   `json:"output_zip"`
+	// FitSize scales an oversized font down to the size of the game's.
+	FitSize        bool   `json:"fit_size"`
+	IncludeSymbols bool   `json:"include_symbols"`
+	OutputZIP      string `json:"output_zip"`
 	// ModName is the package name mod managers show; it also derives the
 	// package GUID, so differently named packages can be kept side by side.
 	ModName string `json:"mod_name"`

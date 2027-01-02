@@ -20,11 +20,14 @@ type Options struct {
 	Languages       []string
 	MatchWeights    bool
 	ProcessOutlines bool
-	IncludeSymbols  bool
-	OutputZIP       string
-	BinDir          string
-	WorkDir         string
-	Name            string
+	// FitSize draws a font that fills its em at the size of the game font it
+	// replaces. Off keeps every font's own size. Default is on.
+	FitSize        bool
+	IncludeSymbols bool
+	OutputZIP      string
+	BinDir         string
+	WorkDir        string
+	Name           string
 	// Workers is the number of independent build jobs, 1 through MaxWorkers.
 	Workers int
 	// ZIPLevel accepts 0..9; DefaultOptions selects fast, lossless level 1.
@@ -124,7 +127,7 @@ const MaxWorkers = 8
 func DefaultWorkers() int { return max(1, min(MaxWorkers, runtime.NumCPU()/4)) }
 
 func DefaultOptions() Options {
-	return Options{Languages: []string{"sc"}, MatchWeights: true, ProcessOutlines: false, Workers: DefaultWorkers(), ZIPLevel: 1, Name: "HD2 Custom Fonts", StripEmptyGlyphs: true}
+	return Options{Languages: []string{"sc"}, MatchWeights: true, ProcessOutlines: false, FitSize: true, Workers: DefaultWorkers(), ZIPLevel: 1, Name: "HD2 Custom Fonts", StripEmptyGlyphs: true}
 }
 
 type SelectionReport struct {

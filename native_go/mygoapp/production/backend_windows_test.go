@@ -456,10 +456,14 @@ func TestFillChoiceReachesTheBuild(t *testing.T) {
 		req := request(t)
 		req.Fill = c.fill
 		req.CompressAtlas = c.fill != mygoapp.FillCJK
+		req.FitSize = c.fill == mygoapp.FillCJK
 		b.deps.scan = func(context.Context, string, func(string)) (*inventory.Inventory, error) {
 			return &inventory.Inventory{}, nil
 		}
 		b.deps.build = func(_ context.Context, _ *inventory.Inventory, opts pipeline.Options, _ func(string)) (*pipeline.Report, error) {
+			if opts.FitSize != req.FitSize {
+				t.Errorf("fill %q: FitSize = %v", c.fill, opts.FitSize)
+			}
 			if opts.CompressAtlas != req.CompressAtlas {
 				t.Errorf("fill %q: CompressAtlas = %v", c.fill, opts.CompressAtlas)
 			}

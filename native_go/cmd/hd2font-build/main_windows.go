@@ -57,6 +57,7 @@ func run(ctx context.Context, args []string, output, progress io.Writer) error {
 	flags.BoolVar(&options.MatchWeights, "weights", true, "match original game font weights")
 	flags.IntVar(&options.SingleFontWeight, "single-font-weight", 500, "assign a lone static font to 400, 500 (default), or 700")
 	flags.BoolVar(&options.ProcessOutlines, "outlines", false, "process font outlines")
+	flags.BoolVar(&options.FitSize, "fit-size", true, "scale oversized fonts down to the size of the game's")
 	flags.BoolVar(&options.IncludeSymbols, "symbols", false, "replace the Noto Emoji slot")
 	flags.BoolVar(&options.ReplaceEmoji, "emoji", false, "replace only the Noto Emoji slot")
 	flags.BoolVar(&options.ReplaceSteelworks, "steelworks", false, "replace Steelworks")

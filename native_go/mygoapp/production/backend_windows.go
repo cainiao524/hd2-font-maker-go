@@ -263,6 +263,7 @@ func (b *Backend) Generate(ctx context.Context, req mygoapp.BuildRequest, progre
 	opts.Languages = slices.Clone(req.Languages)
 	opts.MatchWeights = req.MatchWeights
 	opts.ProcessOutlines = req.ProcessOutlines
+	opts.FitSize = req.FitSize
 	opts.IncludeSymbols = req.IncludeSymbols
 	opts.CompleteSC = req.CompleteSC
 	opts.SCCoverage = req.SCCoverage

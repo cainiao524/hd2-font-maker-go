@@ -213,6 +213,52 @@ func (*variableLenderOps) FitToGame(_ context.Context, data, _ []byte) ([]byte, 
 	return fitted, fontcore.Fit{Letters: .75}, err
 }
 
+// A slot's own font often has every common character, which leaves the lender
+// only rare ones. They must still be scaled like the rest of its characters.
+func TestBC7ScalesRareLentCharacters(t *testing.T) {
+	inv, opts := pipelineFixture(t)
+	const extra = 0x20002
+	body := opts.FontPath + ".body.ttf"
+	if err := os.WriteFile(body, faceFixture(t, "Body", 500, '?', 'A', 'H', '中').Data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(opts.FontPath, faceFixture(t, "Lender", 500, '?', 'H', extra).Data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	opts.LangFonts = map[string]LangFont{"sc": {Path: body}}
+	opts.CompressAtlas = true
+	fake, found := &fakeAtlas{}, false
+	render := func(ctx context.Context, sources []atlas.Source, o atlas.Options) (*atlas.Result, error) {
+		for _, src := range sources {
+			if !slices.Contains(src.Charset, extra) {
+				continue
+			}
+			found = true
+			data, err := os.ReadFile(src.FontPath)
+			if err != nil {
+				return nil, err
+			}
+			face, err := inventory.InspectFace(data)
+			if err != nil {
+				return nil, err
+			}
+			if face.Advances[extra] != 375 {
+				t.Errorf("rare character was not scaled: advance %d", face.Advances[extra])
+			}
+			if slices.Contains(src.Charset, 'H') {
+				t.Error("a sizing sample replaced the slot's own character")
+			}
+		}
+		return fake.generate(ctx, sources, o)
+	}
+	if _, err := build(t.Context(), inv, &variableLenderOps{}, opts, nil, render); err != nil {
+		t.Fatal(err)
+	}
+	if !found {
+		t.Fatal("the rare character was not lent")
+	}
+}
+
 func TestBC7RetainsFittedLender(t *testing.T) {
 	inv, opts := pipelineFixture(t)
 	const everyday, extra = '弹', 0x20002

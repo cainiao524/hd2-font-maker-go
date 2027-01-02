@@ -10,6 +10,7 @@ import (
 
 	"hd2font/native/internal/atlas"
 	"hd2font/native/internal/coverage"
+	"hd2font/native/internal/fontcore"
 	"hd2font/native/internal/inventory"
 	"hd2font/native/internal/sfntio"
 )
@@ -37,8 +38,9 @@ func (s *buildState) lendable() (map[rune]bool, error) {
 	return out, nil
 }
 
-// lend uses the runtime set unless a sheet requests more characters. Keep
-// the everyday glyphs in each wider piece for FitToGame to measure.
+// lend uses the runtime set unless a sheet requests more characters. Each
+// wider piece also gets the glyphs FitToGame measures: the slot's own font or
+// an earlier piece usually has them already.
 func (s *buildState) lend(ctx context.Context, own []*inventory.Face, original *inventory.Face, target int, extra map[rune]bool) ([]*inventory.Face, error) {
 	imports := s.sources
 	if extra != nil {
@@ -85,7 +87,15 @@ func (s *buildState) lend(ctx context.Context, own []*inventory.Face, original *
 		if len(chars) == 0 || extra != nil && len(added) == 0 {
 			continue
 		}
+		if extra != nil {
+			for _, cp := range fontcore.SizeSample {
+				if faceDraws(src.face, cp) {
+					chars = append(chars, cp)
+				}
+			}
+		}
 		slices.Sort(chars)
+		chars = slices.Compact(chars)
 		face, err := s.lentPiece(ctx, src, chars, original, target)
 		if err != nil {
 			return nil, err

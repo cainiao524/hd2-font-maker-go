@@ -105,6 +105,10 @@ const bodySample = "回合得分地火彈油三告效果社交採購指令河道
 // strokeSample has only straight, separate strokes in any design.
 const strokeSample = "回中上下目"
 
+// SizeSample is every character FitToGame measures. A subset without them
+// comes back at its own size.
+const SizeSample = "H" + bodySample + strokeSample
+
 // perimeter is the length of an outline, its curves taken through their
 // control points.
 func perimeter(path geometry.Path) float64 {

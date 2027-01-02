@@ -2,9 +2,12 @@ package pipeline
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
+	"sync/atomic"
 	"testing"
 
+	"hd2font/native/internal/fontcore"
 	"hd2font/native/internal/inventory"
 	"hd2font/native/internal/sfntio"
 )
@@ -57,6 +60,39 @@ func TestOtherLanguagesFillOnlyTheChosenSheets(t *testing.T) {
 		use := inventory.AtlasSelection{Group: c.group, Template: &inventory.Face{}}
 		if got := s.otherLanguageKeys(use, []uint32{'A'}, wanted); len(got) != c.want {
 			t.Errorf("fill %v, sheet %s: %d characters, want %d", c.fill, c.group, len(got), c.want)
+		}
+	}
+}
+
+type shrinkingOps struct {
+	fakeOps
+	fits atomic.Int32
+}
+
+func (o *shrinkingOps) FitToGame(_ context.Context, data, _ []byte) ([]byte, fontcore.Fit, error) {
+	o.fits.Add(1)
+	return data, fontcore.Fit{Letters: .75, Hanzi: 1}, nil
+}
+
+func TestFitSizeIsOptional(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		inv, opts := pipelineFixture(t)
+		if !opts.FitSize {
+			t.Fatal("size fitting is not the default")
+		}
+		opts.FitSize = on
+		ops := &shrinkingOps{}
+		report, err := build(t.Context(), inv, ops, opts, nil, (&fakeAtlas{}).generate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (ops.fits.Load() > 0) != on {
+			t.Errorf("FitSize %v: fitted %d times", on, ops.fits.Load())
+		}
+		for _, row := range report.StyleAdaptation {
+			if (row.LetterScale == .75) != on || row.HanziScale != 0 {
+				t.Errorf("FitSize %v: reported scales %v, %v", on, row.LetterScale, row.HanziScale)
+			}
 		}
 	}
 }

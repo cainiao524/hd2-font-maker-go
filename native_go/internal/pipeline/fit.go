@@ -16,8 +16,11 @@ type fittedFace struct {
 }
 
 // fitToGame draws an oversized font at the size of the game font it replaces.
-// Other fonts come back unchanged.
+// Other fonts come back unchanged, as does every font with FitSize off.
 func (s *buildState) fitToGame(ctx context.Context, styled, original *inventory.Face) (fittedFace, error) {
+	if !s.options.FitSize {
+		return fittedFace{styled, fontcore.Fit{Letters: 1, Hanzi: 1}}, nil
+	}
 	data, fit, err := s.ops.FitToGame(ctx, styled.Data, original.Data)
 	if err != nil || fit == (fontcore.Fit{Letters: 1, Hanzi: 1}) {
 		return fittedFace{styled, fit}, err
